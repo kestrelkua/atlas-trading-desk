@@ -3,8 +3,9 @@
  * trading days in disguise, make three up-or-down calls, name the company,
  * then see what it is and how it's doing today.
  */
-import { ColorType, createChart, type IChartApi, type ISeriesApi, type SeriesMarker, type Time } from 'lightweight-charts';
-import { css, indexOf, timeOf } from './chart';
+import { ColorType, createChart, LineStyle, type IChartApi, type ISeriesApi, type SeriesMarker, type Time } from 'lightweight-charts';
+import { css, indexOf, rgba, timeOf } from './chart';
+import { Indicators, type Point } from './indicators';
 
 export interface DailyGame {
   date: string;
@@ -33,8 +34,8 @@ export interface DailyGame {
 }
 
 export interface DailyResult {
-  /** Each up-or-down call, and whether it was right. */
-  calls: { up: boolean; right: boolean }[];
+  /** Each up-or-down call, whether it was right, and which indicators were on the chart (ready, or still warming up). */
+  calls: { up: boolean; right: boolean; ind?: Ind[]; wait?: Ind[] }[];
   /** Tickers guessed, in order; the last one is the answer once done. */
   guesses: string[];
   /** How many hints were opened. */
@@ -50,6 +51,21 @@ const WARM = 30;
 const CALLS = [45, 62, 79];
 const AHEAD = 10;
 const STEP_MS = 190;
+
+type Ind = 'sma8' | 'sma25' | 'sma50' | 'bb' | 'macd';
+/**
+ * The chart indicators, all off to start. There is no hidden history behind the
+ * chart: each one only draws once the bars in front of you are enough to work it
+ * out. `from` is the first bar (0-based) it can draw on.
+ */
+const IND: { id: Ind; label: string; from: number; color: string; about: string }[] = [
+  { id: 'sma8', label: 'MA 8', from: 7, color: '--gold', about: 'The average close of the last 8 days. Price above it means the short-term trend is up.' },
+  { id: 'sma25', label: 'MA 25', from: 24, color: '--accent', about: 'The average of the last 25 days: roughly the trend over a month.' },
+  { id: 'sma50', label: 'MA 50', from: 49, color: '--plum', about: 'The average of the last 50 days: the bigger trend. It can’t draw until the chart has 50 days.' },
+  { id: 'bb', label: 'Bollinger', from: 19, color: '--band', about: 'A 20-day average with bands two standard deviations either side. Tight bands often come before a big move.' },
+  { id: 'macd', label: 'MACD', from: 33, color: '--accent', about: 'A fast average minus a slow one, with a signal line. Crossing above the signal means momentum is turning up. It needs about 34 days to settle.' },
+];
+const indLabel = (id: Ind) => IND.find((x) => x.id === id)!.label;
 
 // ---------- Data and storage ----------
 
@@ -108,10 +124,16 @@ export class DailyView {
   private chart: IChartApi | null = null;
   private candles: ISeriesApi<'Candlestick'> | null = null;
   private volume: ISeriesApi<'Histogram'> | null = null;
+  private macdChart: IChartApi | null = null;
+  private lines: Partial<Record<'sma8' | 'sma25' | 'sma50' | 'bbU' | 'bbM' | 'bbL' | 'macd' | 'signal', ISeriesApi<'Line'>>> = {};
+  private hist: ISeriesApi<'Histogram'> | null = null;
+  private points: Point[] = [];
+  /** Indicators switched on. Every game starts with none. */
+  private on = new Set<Ind>();
   private shown = WARM;
   private timer = 0;
   private waiting = false;
-  private calls: { at: number; up: boolean; right?: boolean }[] = [];
+  private calls: { at: number; up: boolean; right?: boolean; ind?: Ind[]; wait?: Ind[] }[] = [];
   private guesses: string[] = [];
   private hintsUsed = 0;
   /** Real price per disguised point, once revealed. */
@@ -164,7 +186,19 @@ export class DailyView {
     });
     this.candles?.applyOptions({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
     this.volume?.applyOptions({ color: css('--rule') });
+    const band = css('--band');
+    this.lines.sma8?.applyOptions({ color: css('--gold') });
+    this.lines.sma25?.applyOptions({ color: css('--accent') });
+    this.lines.sma50?.applyOptions({ color: css('--plum') });
+    this.lines.bbU?.applyOptions({ color: band });
+    this.lines.bbM?.applyOptions({ color: rgba(band, 0.6) });
+    this.lines.bbL?.applyOptions({ color: band });
+    this.lines.macd?.applyOptions({ color: css('--accent') });
+    this.lines.signal?.applyOptions({ color: css('--gold') });
+    this.macdChart?.applyOptions({ layout: { textColor: ink2 }, grid: { vertLines: { visible: false }, horzLines: { color: css('--grid') } }, rightPriceScale: { borderColor: css('--rule') } });
     this.drawMarkers();
+    // The histogram's colors are baked into its data.
+    if (this.game && this.stage !== 'loading') this.drawIndicators();
   }
 
   private render() {
@@ -184,20 +218,31 @@ export class DailyView {
         </ol>
         <section class="card daily-board">
           <div class="daily-chart"></div>
+          <div class="daily-macd" hidden><span class="macd-wait"></span></div>
+          <div class="daily-ind" role="group" aria-label="Indicators">
+            ${IND.map((x) => `<button class="chip ind-chip" data-daily="ind" data-id="${x.id}" aria-pressed="false" style="--c:var(${x.color})"><i class="ind-dot"></i>${x.label}<span class="ind-wait"></span></button>`).join('')}
+          </div>
+          <p class="muted small daily-ind-about" hidden></p>
           <div class="daily-prompt" aria-live="polite"></div>
         </section>
         <section class="daily-guess" hidden></section>
         <section class="daily-reveal" hidden></section>
       </div>`;
     this.chart?.remove();
+    this.macdChart?.remove();
+    this.points = new Indicators(g.chart.map(([o, h, l, c, v]) => ({ o, h, l, c, v }))).points;
     const el = this.root.querySelector<HTMLElement>('.daily-chart')!;
-    this.chart = createChart(el, {
+    const common = {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, fontFamily: "'Alegreya Sans', system-ui, sans-serif", fontSize: 12, attributionLogo: false },
       timeScale: { visible: false },
       handleScroll: false,
       handleScale: false,
-      rightPriceScale: { scaleMargins: { top: 0.08, bottom: 0.22 } },
+    };
+    this.chart = createChart(el, {
+      ...common,
+      // A fixed axis width, so the MACD strip below lines up bar for bar.
+      rightPriceScale: { scaleMargins: { top: 0.08, bottom: 0.22 }, minimumWidth: 64 },
       localization: {
         timeFormatter: (t: Time) => `Day ${indexOf(t) + 1}`,
         priceFormatter: (p: number) => (this.stage === 'reveal' ? `$${(p * this.scale).toFixed(2)}` : p.toFixed(1)),
@@ -205,7 +250,18 @@ export class DailyView {
     });
     this.volume = this.chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
     this.chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 }, visible: false });
+    const line = (width: 1 | 2, style = LineStyle.Solid, on = this.chart!) =>
+      on.addLineSeries({ lineWidth: width, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    this.lines = { bbU: line(1, LineStyle.Dashed), bbM: line(1, LineStyle.Dotted), bbL: line(1, LineStyle.Dashed), sma50: line(2), sma25: line(2), sma8: line(1) };
     this.candles = this.chart.addCandlestickSeries({ priceLineVisible: false });
+    this.macdChart = createChart(this.root.querySelector<HTMLElement>('.daily-macd')!, {
+      ...common,
+      rightPriceScale: { scaleMargins: { top: 0.1, bottom: 0.1 }, minimumWidth: 64 },
+      localization: { timeFormatter: (t: Time) => `Day ${indexOf(t) + 1}`, priceFormatter: (p: number) => p.toFixed(2) },
+    });
+    this.hist = this.macdChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+    this.lines.macd = line(2, LineStyle.Solid, this.macdChart);
+    this.lines.signal = line(1, LineStyle.Solid, this.macdChart);
     this.applyTheme();
   }
 
@@ -215,6 +271,65 @@ export class DailyView {
     this.volume!.setData(bars.map((b, i) => ({ time: timeOf(i), value: b[4] })));
     this.chart!.timeScale().setVisibleLogicalRange({ from: -1, to: this.game!.chart.length + 1 });
     this.drawMarkers();
+    this.drawIndicators();
+  }
+
+  /** Each indicator that's on, drawn only from the first bar it can be worked out on. */
+  private drawIndicators() {
+    const p = this.points.slice(0, this.shown);
+    const from = (id: Ind) => IND.find((x) => x.id === id)!.from;
+    // Days before an indicator can draw stay as blank slots, so the MACD strip lines up bar for bar with the candles.
+    const series = (id: Ind, f: (q: Point) => number | undefined) =>
+      this.on.has(id) ? p.map((q, i) => (i >= from(id) && f(q) !== undefined ? { time: timeOf(i), value: f(q)! } : { time: timeOf(i) })) : [];
+    this.lines.sma8!.setData(series('sma8', (q) => q.sma8));
+    this.lines.sma25!.setData(series('sma25', (q) => q.sma25));
+    this.lines.sma50!.setData(series('sma50', (q) => q.sma50));
+    this.lines.bbU!.setData(series('bb', (q) => q.bbU));
+    this.lines.bbM!.setData(series('bb', (q) => q.bbM));
+    this.lines.bbL!.setData(series('bb', (q) => q.bbL));
+    this.lines.macd!.setData(series('macd', (q) => q.macd));
+    this.lines.signal!.setData(series('macd', (q) => q.signal));
+    const up = css('--up');
+    const down = css('--down');
+    this.hist!.setData(series('macd', (q) => q.hist).map((d) => (d.value === undefined ? d : { ...d, color: rgba(d.value >= 0 ? up : down, 0.6) })));
+    const strip = this.root.querySelector<HTMLElement>('.daily-macd')!;
+    const opening = strip.hidden && this.on.has('macd');
+    strip.hidden = !this.on.has('macd');
+    const macdLeft = from('macd') - (this.shown - 1);
+    strip.querySelector('.macd-wait')!.textContent = macdLeft > 0 ? `MACD starts drawing in ${macdLeft} ${macdLeft === 1 ? 'day' : 'days'}` : '';
+    const frame = () => this.macdChart?.timeScale().setVisibleLogicalRange({ from: -1, to: this.game!.chart.length + 1 });
+    frame();
+    // A strip that was hidden has no width yet; frame it again once autoSize has measured it.
+    if (opening) requestAnimationFrame(() => requestAnimationFrame(frame));
+    // The chips: on or off, and how many more days each still needs.
+    const last = this.shown - 1;
+    this.root.querySelectorAll<HTMLElement>('.ind-chip').forEach((b) => {
+      const x = IND.find((i) => i.id === b.dataset.id)!;
+      const on = this.on.has(x.id);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      const left = x.from - last;
+      b.querySelector('.ind-wait')!.textContent = left > 0 ? ` · ${left}d` : '';
+      b.title = left > 0 ? `${x.label} needs ${left} more ${left === 1 ? 'day' : 'days'} of chart before it can draw.` : x.about;
+    });
+  }
+
+  private toggleInd(id: Ind) {
+    if (this.on.has(id)) this.on.delete(id);
+    else this.on.add(id);
+    const x = IND.find((i) => i.id === id)!;
+    const about = this.root.querySelector<HTMLElement>('.daily-ind-about')!;
+    const left = x.from - (this.shown - 1);
+    about.hidden = !this.on.has(id);
+    about.innerHTML = `<b>${x.label}.</b> ${esc(x.about)}${left > 0 ? ` <i>Not enough days yet: it starts drawing in ${left}.</i>` : ''}`;
+    this.drawIndicators();
+  }
+
+  /** Which indicators are on right now, split into drawn and still warming up. */
+  private indNow() {
+    const last = this.shown - 1;
+    const on = IND.filter((x) => this.on.has(x.id));
+    return { ind: on.filter((x) => last >= x.from).map((x) => x.id), wait: on.filter((x) => last < x.from).map((x) => x.id) };
   }
 
   private drawMarkers() {
@@ -300,7 +415,7 @@ export class DailyView {
   }
 
   private call(up: boolean) {
-    this.calls.push({ at: this.shown - 1, up });
+    this.calls.push({ at: this.shown - 1, up, ...this.indNow() });
     this.waiting = false;
     this.drawMarkers();
     this.play();
@@ -314,7 +429,7 @@ export class DailyView {
     const flash = this.root.querySelector('.daily-flash')?.outerHTML ?? '';
     this.prompt(`${flash}<p>${right} of 3 calls right. That last candle is ${dailyLabel(g.date)}: <b class="${dir(g.answer.d1)}">${signed(g.answer.d1)}</b> in one day.</p>
       <button class="btn primary" data-daily="to-guess">Name the company →</button>`);
-    writeResult(g.date, { calls: this.calls.map((c) => ({ up: c.up, right: !!c.right })), guesses: [], done: false, at: new Date().toISOString() });
+    writeResult(g.date, { calls: this.calls.map((c) => ({ up: c.up, right: !!c.right, ind: c.ind ?? [], wait: c.wait ?? [] })), guesses: [], done: false, at: new Date().toISOString() });
   }
 
   // ---------- 2. Name the company ----------
@@ -386,7 +501,7 @@ export class DailyView {
     this.draw();
     const right = this.calls.filter((c) => c.right).length;
     this.prompt(`<p class="muted">Prices on the axis are now real.</p>`);
-    if (fresh) writeResult(g.date, { calls: this.calls.map((c) => ({ up: c.up, right: !!c.right })), guesses: this.guesses, hints: this.hintsUsed, done: true, at: new Date().toISOString() });
+    if (fresh) writeResult(g.date, { calls: this.calls.map((c) => ({ up: c.up, right: !!c.right, ind: c.ind ?? [], wait: c.wait ?? [] })), guesses: this.guesses, hints: this.hintsUsed, done: true, at: new Date().toISOString() });
     this.root.querySelector<HTMLElement>('.daily-guess')!.hidden = true;
     const box = this.root.querySelector<HTMLElement>('.daily-reveal')!;
     box.hidden = false;
@@ -415,6 +530,7 @@ export class DailyView {
       </section>
       <section class="card daily-result">
         <p><b>Your game:</b> ${right} of 3 chart calls · ${tries ? `named it in ${tries} ${tries === 1 ? 'try' : 'tries'}` : 'not named'}${this.hintsUsed ? ` · ${this.hintsUsed} ${this.hintsUsed === 1 ? 'hint' : 'hints'}` : ''}</p>
+        ${this.callsHtml()}
         <p class="daily-share-line">${this.shareGrid()}</p>
         <div class="daily-actions">
           <button class="btn primary" data-daily="share">Share result</button>
@@ -423,6 +539,26 @@ export class DailyView {
         <p class="muted small">A new stock after the next market close.</p>
       </section>`;
     if (fresh) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /** Each call with what was on the chart, and candles-only against indicators over every game played. */
+  private callsHtml() {
+    const names = (l: Ind[]) => l.map(indLabel).join(', ');
+    const rows = this.calls
+      .map((c, i) => {
+        const used = c.ind?.length ? names(c.ind) : 'candles only';
+        const wait = c.wait?.length ? ` <span class="muted">(${names(c.wait)} still warming up)</span>` : '';
+        return `<li><span class="${c.right ? 'up' : 'down'}">${c.right ? '✓' : '✗'}</span> Call ${i + 1} · ${used}${wait}</li>`;
+      })
+      .join('');
+    const all = Object.values(readAll()).flatMap((r) => r.calls);
+    const withInd = all.filter((c) => c.ind?.length);
+    const bare = all.filter((c) => !c.ind?.length);
+    const rate = (l: typeof all) => `${l.filter((c) => c.right).length} of ${l.length}`;
+    const tally = withInd.length
+      ? `<p class="muted small daily-tally">Across your games: <b>${rate(withInd)}</b> calls right with indicators · ${bare.length ? `<b>${rate(bare)}</b> with candles only.` : 'no candles-only calls yet to compare.'}</p>`
+      : '';
+    return `<ul class="daily-call-list">${rows}</ul>${tally}`;
   }
 
   private shareGrid() {
@@ -455,6 +591,7 @@ export class DailyView {
     else if (a === 'to-guess') this.toGuess();
     else if (a === 'guess') this.guess(el.dataset.t!, el);
     else if (a === 'hint') this.hint();
+    else if (a === 'ind') this.toggleInd(el.dataset.id as Ind);
     else if (a === 'share') this.share();
   }
 }
