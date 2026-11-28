@@ -230,7 +230,7 @@ function inPlayCard(p: InPlay, m: MarketData, level: Level) {
     level === 'beginner'
       ? [`Volume ${p.relVol.toFixed(1)}× usual`]
       : [`Vol ${p.relVol.toFixed(1)}×`, `vs sector ${num(p.zVsSector, 1)}σ`, ...(level === 'advanced' ? [`β ${num(p.beta)}`, `ρ sector ${num(p.corrSector)}`, `1m ${signed(p.d20)}`] : [`1w ${signed(p.d5)}`])];
-  return `<article class="cr-card${p.unusual ? '' : ' quiet'}" data-tilt>
+  return `<article class="cr-card${p.unusual ? '' : ' quiet'}" id="cr-card-${esc(p.t)}" data-tilt>
     <header class="cr-card-head">
       <span class="cr-tk">${esc(p.t)}</span>
       <span class="cr-card-name">${esc(p.name)}</span>
@@ -367,7 +367,7 @@ export class ChartRoomView {
         <section class="cr-sec cr-structure">
           <div class="cr-h-row">
             <h3 class="cr-h">The structure</h3>
-            <p class="muted small">${L === 'beginner' ? 'Sectors that move together sit close. Drag to turn it.' : `How sectors and other markets moved together over the last ${m.corrDays} trading days. Drag to turn it.`}</p>
+            <p class="muted small">${L === 'beginner' ? 'Sectors that move together sit close. Drag to turn it, tap a shape to open it.' : `How sectors and other markets moved together over the last ${m.corrDays} trading days. Drag to turn it, click a shape to open its profile.`}</p>
           </div>
           <div class="cr-protein" aria-label="3D map of how sectors and markets move together"><p class="muted cr-protein-wait">Loading the 3D view…</p></div>
         </section>

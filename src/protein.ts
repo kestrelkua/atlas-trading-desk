@@ -10,6 +10,9 @@
  *
  * Pulses are today's real moves: a market that moved far more than usual flares, and
  * the pulse travels along links whose partner moved the way the link predicts.
+ *
+ * You can switch between the four structure levels, click any shape to open its
+ * profile, and follow a short guide that lights up each part as it explains it.
  */
 import * as THREE from 'three';
 import type { Level, MarketData } from './chartroom';
@@ -17,6 +20,22 @@ import type { Level, MarketData } from './chartroom';
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const isDark = () => document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const signed = (x: number | null | undefined, d = 1) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}%`);
+const rho = (c: number) => `${c < 0 ? '−' : ''}${Math.abs(c).toFixed(2)}`;
+const dir = (x: number | null | undefined) => (x == null ? '' : x > 0 ? 'up' : x < 0 ? 'down' : '');
+
+export type Mode = 'primary' | 'secondary' | 'tertiary' | 'quaternary';
+const MODES: [Mode, string, string][] = [
+  ['primary', 'Primary', '1°'],
+  ['secondary', 'Secondary', '2°'],
+  ['tertiary', 'Tertiary', '3°'],
+  ['quaternary', 'Quaternary', '4°'],
+];
+const GUIDE_KEY = 'atlas.protein.guide';
+
+/** Sub-industries the chain reactions use, and the sector each belongs to. */
+const INDUSTRY_SECTOR: Record<string, string> = { JETS: 'XLI', ITB: 'XLY', KRE: 'XLF', SMH: 'XLK', QQQ: 'XLK' };
 
 interface Palette {
   cyclical: number;
@@ -27,6 +46,7 @@ interface Palette {
   opposite: number;
   spine: number;
   pulse: number;
+  faint: THREE.Color;
 }
 
 function palette(): Palette {
@@ -35,17 +55,20 @@ function palette(): Palette {
   return {
     cyclical: hex('--gold', '#d4a957'),
     sensitive: dark ? 0x5fc4c0 : 0x2a7f7b,
-    defensive: hex('--plum', '#b58cc0') === 0x7a4a6a && dark ? 0xc29bd0 : hex('--plum', '#7a4a6a'),
+    defensive: dark ? 0xc29bd0 : hex('--plum', '#7a4a6a'),
     cross: dark ? 0x9aa6c8 : 0x4f5a7a,
     together: hex('--accent', '#84a8d4'),
     opposite: hex('--down', '#d56a50'),
     spine: hex('--ink-3', '#8c8270'),
     pulse: dark ? 0xffffff : 0x2a251f,
+    // What a dimmed dot fades toward: black adds no light in dark mode; the card color hides it in light.
+    faint: dark ? new THREE.Color(0x000000) : new THREE.Color(css('--card') || '#f8f3e7'),
   };
 }
 
 /** Index of pair (i, j), i < j, in an upper-triangle list. */
 const pairIndex = (i: number, j: number, n: number): number => (i < j ? i * n - (i * (i + 1)) / 2 + (j - i - 1) : pairIndex(j, i, n));
+const pairKey = (i: number, j: number) => (i < j ? `${i}-${j}` : `${j}-${i}`);
 
 /**
  * A 3D layout where distance follows correlation. Each week starts from the previous
@@ -137,9 +160,28 @@ interface Pulse {
   s: number;
 }
 
+/** Parts of the protein the guide lights up; everything else dims. */
+interface Spotlight {
+  nodes: number[];
+  bonds?: [number, number][];
+  spine?: boolean;
+  cross?: boolean;
+  atoms?: number[];
+}
+
+interface GuideStep {
+  title: string;
+  text: string;
+  mode: Mode;
+  spot: Spotlight;
+  flare?: number;
+}
+
 const TRAIL = 14;
 const H_DESK = 520;
 const H_PHONE = 400;
+const PANEL_W = 316;
+const GUIDE_W = 340;
 
 export class Protein {
   private renderer: THREE.WebGLRenderer;
@@ -147,33 +189,42 @@ export class Protein {
   private camera: THREE.PerspectiveCamera;
   private root = new THREE.Group();
   private folds: THREE.Vector3[][];
+  private line: THREE.Vector3[];
   private cur: THREE.Vector3[];
   private n: number;
   private ns: number;
   private keys: string[];
   private week: number;
-  /** Where a week-to-week transition starts: the shape on screen when it began. */
+  /** Where a transition starts: the shape on screen when it began. */
   private start: THREE.Vector3[];
   private prevWeek: number;
   private t = 1;
   private pal = palette();
+  private mode: Mode = 'quaternary';
 
   private nodes: THREE.Object3D[] = [];
+  private nodeMats: { mat: THREE.LineBasicMaterial; base: number }[][] = [];
+  private vis: number[];
   private rings: THREE.LineLoop[] = [];
   private flare: number[];
-  private bonds: { line: THREE.Line; i: number; j: number }[] = [];
+  private bonds: { line: THREE.Line; i: number; j: number; a: number }[] = [];
   private spine!: THREE.Line;
   private spineX!: THREE.Line;
-  private atoms!: { points: THREE.Points; owner: number[]; phase: number[]; radius: number[] };
+  private spineVis = 1;
+  private spineXVis = 1;
+  private atoms!: { points: THREE.Points; owner: number[]; phase: number[]; radius: number[]; full: THREE.Color[]; vis: number[] };
   private ambient: { line: THREE.Line; head: THREE.Points; o: number; last: number }[] = [];
   private pulses: Pulse[] = [];
   private labels: HTMLElement[] = [];
   private tip: HTMLElement;
   private wrap: HTMLElement;
+  private panel: HTMLElement;
+  private guide: HTMLElement;
   private slider: HTMLInputElement;
   private weekLbl: HTMLElement;
 
   private raf = 0;
+  private last = 0;
   private running = false;
   private visible = true;
   private time = 0;
@@ -183,11 +234,26 @@ export class Protein {
   private rx = -0.18;
   private vy = 0.002;
   private hover = -1;
+  private focus = -1;
+  private spot: Spotlight | null = null;
+  private step = -1;
+  private steps: GuideStep[] = [];
   private playing = 0;
   private nextRipple = 3.5;
   private queued: { i: number; at: number }[] = [];
+  private zBase = 18;
+  private camPos = new THREE.Vector3(0, 0, 18);
+  private camLook = new THREE.Vector3();
+  private offset = 0;
   private observer: IntersectionObserver;
   private onResize = () => this.resize();
+  /** The loop stops while the tab is hidden; this picks it back up when you return. */
+  private onVisible = () => {
+    if (!document.hidden && this.running) this.resume();
+  };
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && this.focus >= 0) this.select(-1);
+  };
 
   constructor(
     private host: HTMLElement,
@@ -198,15 +264,20 @@ export class Protein {
     this.n = this.keys.length;
     this.ns = this.keys.filter((k) => m.sectorKeys.includes(k)).length;
     this.flare = new Array(this.n).fill(0);
+    this.vis = new Array(this.n).fill(1);
     this.folds = foldAll(m);
     this.week = this.prevWeek = this.folds.length - 1;
+    this.line = this.lineLayout();
     this.cur = this.folds[this.week].map((p) => p.clone());
     this.start = this.cur.map((p) => p.clone());
 
     host.innerHTML = `
+      <div class="pr-guide"></div>
       <div class="pr-stage"><div class="pr-tip" hidden></div></div>
+      <aside class="pr-panel" hidden></aside>
       <div class="pr-controls">
-        <button class="btn ghost small pr-play" aria-label="Play the last year">▶ Replay the year</button>
+        <div class="seg pr-modes" role="group" aria-label="Structure level">${MODES.map(([k, n, s]) => `<button data-mode="${k}" class="${k === this.mode ? 'active' : ''}" title="${n} structure"><span class="long">${n}</span><span class="short">${s}</span></button>`).join('')}</div>
+        <button class="btn ghost small pr-play" aria-label="Replay the last year">▶ Replay the year</button>
         <input class="pr-week" type="range" min="0" max="${this.folds.length - 1}" step="1" value="${this.week}" aria-label="Week" />
         <span class="pr-week-lbl"></span>
       </div>
@@ -216,6 +287,8 @@ export class Protein {
       </div>`;
     this.wrap = host.querySelector('.pr-stage')!;
     this.tip = host.querySelector('.pr-tip')!;
+    this.panel = host.querySelector('.pr-panel')!;
+    this.guide = host.querySelector('.pr-guide')!;
     this.slider = host.querySelector('.pr-week')!;
     this.weekLbl = host.querySelector('.pr-week-lbl')!;
 
@@ -223,21 +296,58 @@ export class Protein {
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     this.wrap.prepend(this.renderer.domElement);
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
-    this.camera.position.set(0, 0, 19);
     this.scene.add(this.root);
 
     this.build();
     this.resize();
+    this.camera.position.copy(this.camPos);
     this.setWeekLabel();
     this.bind();
+    this.steps = this.guideSteps();
+    let seen = false;
+    try {
+      seen = localStorage.getItem(GUIDE_KEY) === 'seen';
+    } catch {}
+    this.renderGuide(!seen);
     this.observer = new IntersectionObserver(([e]) => {
       this.visible = e.isIntersecting;
-      if (this.visible) this.resume();
+      if (this.visible && this.running) this.resume();
     });
     this.observer.observe(this.wrap);
     addEventListener('resize', this.onResize);
-    this.todaysFlares();
+    addEventListener('keydown', this.onKey);
+    document.addEventListener('visibilitychange', this.onVisible);
+    if (seen) this.todaysFlares();
     this.resume();
+  }
+
+  // ---------- Data helpers ----------
+
+  private name(i: number) {
+    return this.m.assets[this.keys[i]]?.name ?? this.keys[i];
+  }
+
+  private corrNow(i: number, j: number, week = this.week) {
+    return this.m.protein.weeks[week].corr[pairIndex(i, j, this.n)];
+  }
+
+  private sectorInfo(i: number) {
+    return this.m.sectors.find((s) => s.key === this.keys[i]);
+  }
+
+  /** How many of its usual days today's move was, for each node. */
+  private surprise(i: number) {
+    const a = this.m.assets[this.keys[i]];
+    if (!a?.d1 || !a.vol) return 0;
+    return Math.abs(a.d1) / (a.vol / Math.sqrt(252));
+  }
+
+  /** The unfolded chain: sectors on one gently waving thread, in cycle order. */
+  private lineLayout() {
+    const fold = this.folds[this.folds.length - 1];
+    return fold.map((p, i) =>
+      i < this.ns ? new THREE.Vector3(-6.4 + (12.8 * i) / (this.ns - 1), Math.sin(i * 0.9) * 0.55, Math.cos(i * 0.9) * 0.55) : p.clone().multiplyScalar(1.6),
+    );
   }
 
   // ---------- Building the scene ----------
@@ -248,8 +358,12 @@ export class Protein {
     return g === 'cyclical' ? this.pal.cyclical : g === 'defensive' ? this.pal.defensive : this.pal.sensitive;
   }
 
+  private blending() {
+    return isDark() ? THREE.AdditiveBlending : THREE.NormalBlending;
+  }
+
   private mat(color: number, opacity: number) {
-    return new THREE.LineBasicMaterial({ color, transparent: true, opacity, blending: isDark() ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false });
+    return new THREE.LineBasicMaterial({ color, transparent: true, opacity, blending: this.blending(), depthWrite: false });
   }
 
   private build() {
@@ -260,25 +374,31 @@ export class Protein {
     };
     for (let i = 0; i < this.n; i++) {
       let o: THREE.Object3D;
+      const mats: { mat: THREE.LineBasicMaterial; base: number }[] = [];
       if (i < this.ns) {
         const g = this.m.assets[this.keys[i]]?.group ?? 'sensitive';
-        o = new THREE.LineSegments(new THREE.EdgesGeometry(shapes[g]), this.mat(this.colorOf(i), 0.95));
+        const mat = this.mat(this.colorOf(i), 0.95);
+        o = new THREE.LineSegments(new THREE.EdgesGeometry(shapes[g]), mat);
+        mats.push({ mat, base: 0.95 });
       } else {
         o = new THREE.Group();
         [0, 1, 2].forEach((k) => {
-          const r = new THREE.LineLoop(circle(0.34), this.mat(this.colorOf(i), 0.8));
+          const mat = this.mat(this.colorOf(i), 0.8);
+          const r = new THREE.LineLoop(circle(0.34), mat);
           r.rotation.set(k * 1.05, k * 0.6, 0);
           o.add(r);
+          mats.push({ mat, base: 0.8 });
         });
       }
       this.root.add(o);
       this.nodes.push(o);
+      this.nodeMats.push(mats);
       const ring = new THREE.LineLoop(circle(1), this.mat(this.colorOf(i), 0));
       this.scene.add(ring);
       this.rings.push(ring);
       const lbl = document.createElement('div');
       lbl.className = 'pr-lbl';
-      lbl.textContent = this.m.assets[this.keys[i]]?.name ?? this.keys[i];
+      lbl.textContent = this.name(i);
       this.wrap.appendChild(lbl);
       this.labels.push(lbl);
     }
@@ -290,7 +410,7 @@ export class Protein {
         const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Array(6).fill(0), 3));
         const line = new THREE.Line(g, this.mat(this.pal.together, 0));
         this.root.add(line);
-        this.bonds.push({ line, i, j });
+        this.bonds.push({ line, i, j, a: 0 });
       }
 
     const spineGeo = (n: number) => new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
@@ -299,29 +419,28 @@ export class Protein {
     this.root.add(this.spine, this.spineX);
 
     // Secondary structure: a coil of points per sector, one per few stocks, as tight as the sector is cohesive.
-    const owner: number[] = [], phase: number[] = [], radius: number[] = [], cols: number[] = [];
+    const owner: number[] = [], phase: number[] = [], radius: number[] = [], full: THREE.Color[] = [];
     this.m.sectors.forEach((s) => {
       const i = this.keys.indexOf(s.key);
       if (i < 0) return;
       const count = Math.max(4, Math.min(14, Math.round(s.count / 6)));
       const r = 0.42 + (1 - (s.cohesion ?? 0.5)) * 1.3;
-      const c = new THREE.Color(this.colorOf(i));
       for (let k = 0; k < count; k++) {
         owner.push(i);
         phase.push(k / count);
         radius.push(r);
-        cols.push(c.r, c.g, c.b);
+        full.push(new THREE.Color(this.colorOf(i)));
       }
     });
     const ag = new THREE.BufferGeometry()
       .setAttribute('position', new THREE.BufferAttribute(new Float32Array(owner.length * 3), 3))
-      .setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+      .setAttribute('color', new THREE.BufferAttribute(new Float32Array(owner.length * 3), 3));
     const points = new THREE.Points(
       ag,
-      new THREE.PointsMaterial({ size: 0.17, map: dotTexture(), vertexColors: true, transparent: true, opacity: 0.9, alphaTest: 0.1, depthWrite: false, blending: isDark() ? THREE.AdditiveBlending : THREE.NormalBlending }),
+      new THREE.PointsMaterial({ size: 0.17, map: dotTexture(), vertexColors: true, transparent: true, opacity: 0.9, alphaTest: 0.1, depthWrite: false, blending: this.blending() }),
     );
     this.root.add(points);
-    this.atoms = { points, owner, phase, radius };
+    this.atoms = { points, owner, phase, radius, full, vis: owner.map(() => 1) };
 
     if (!reduced()) this.ambient = [0, 0.5].map((o) => ({ ...this.makePulse(this.pal.pulse), o, last: -1 }));
   }
@@ -331,7 +450,7 @@ export class Protein {
     const line = new THREE.Line(g, this.mat(color, 0.9));
     const head = new THREE.Points(
       new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3)),
-      new THREE.PointsMaterial({ size: 0.3, map: dotTexture(), color, transparent: true, alphaTest: 0.1, depthWrite: false, blending: isDark() ? THREE.AdditiveBlending : THREE.NormalBlending }),
+      new THREE.PointsMaterial({ size: 0.3, map: dotTexture(), color, transparent: true, alphaTest: 0.1, depthWrite: false, blending: this.blending() }),
     );
     this.root.add(line, head);
     return { line, head };
@@ -339,35 +458,30 @@ export class Protein {
 
   // ---------- Today's moves ----------
 
-  /** How many of its usual days today's move was, for each node. */
-  private surprise(i: number) {
-    const a = this.m.assets[this.keys[i]];
-    if (!a?.d1 || !a.vol) return 0;
-    return Math.abs(a.d1) / (a.vol / Math.sqrt(252));
-  }
-
   /** On opening, today's three biggest surprises flare one after another. */
   private todaysFlares() {
     [...Array(this.n).keys()]
       .filter((i) => this.surprise(i) >= 1.5)
       .sort((a, b) => this.surprise(b) - this.surprise(a))
       .slice(0, 3)
-      .forEach((i, k) => this.queued.push({ i, at: 0.5 + k * 0.9 }));
+      .forEach((i, k) => this.queued.push({ i, at: this.time + 0.5 + k * 0.9 }));
   }
 
   /**
    * Sends a pulse from one of today's standout movers along a strong link to a partner
    * that moved the way the link predicts (together: same direction; opposite: the other).
    */
-  private ripple() {
-    const w = this.m.protein.weeks[this.m.protein.weeks.length - 1];
-    const movers = [...Array(this.n).keys()].filter((i) => this.surprise(i) >= 1).sort((a, b) => this.surprise(b) - this.surprise(a));
+  private ripple(from?: number) {
+    const last = this.m.protein.weeks.length - 1;
+    const movers = from != null ? [from] : [...Array(this.n).keys()].filter((i) => this.surprise(i) >= 1).sort((a, b) => this.surprise(b) - this.surprise(a)).slice(0, 4);
     const paths: [number, number][] = [];
-    for (const a of movers.slice(0, 4)) {
-      const da = this.m.assets[this.keys[a]].d1!;
+    for (const a of movers) {
+      if (!this.shown(a)) continue;
+      const da = this.m.assets[this.keys[a]]?.d1;
+      if (!da) continue;
       for (let b = 0; b < this.n; b++) {
-        if (b === a) continue;
-        const c = w.corr[pairIndex(a, b, this.n)];
+        if (b === a || !this.shown(b)) continue;
+        const c = this.corrNow(a, b, last);
         const db = this.m.assets[this.keys[b]]?.d1;
         if (Math.abs(c) < 0.5 || !db) continue;
         if (Math.sign(db) === Math.sign(c) * Math.sign(da)) paths.push([a, b]);
@@ -377,6 +491,313 @@ export class Protein {
     const [a, b] = paths[Math.floor(Math.random() * paths.length)];
     this.flare[a] = Math.max(this.flare[a], 0.8);
     this.pulses.push({ ...this.makePulse(this.colorOf(a)), a, b, s: 0 });
+  }
+
+  // ---------- Structure levels, spotlight and focus ----------
+
+  /** Whether a node belongs to the current structure level at all. */
+  private shown(i: number) {
+    return i < this.ns || this.mode === 'quaternary';
+  }
+
+  setMode(mode: Mode) {
+    if (mode === this.mode) return;
+    const wasLine = this.mode === 'primary';
+    this.mode = mode;
+    this.host.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+    if (this.focus >= 0 && !this.shown(this.focus)) this.select(-1);
+    if (wasLine || mode === 'primary') this.retarget();
+  }
+
+  /** Starts a smooth move from wherever the shape is now to where it should be. */
+  private retarget() {
+    this.start = this.cur.map((p) => p.clone());
+    this.t = 0;
+  }
+
+  private target() {
+    return this.mode === 'primary' ? this.line : this.folds[this.week];
+  }
+
+  /** How visible each node should be right now, given the level, the guide and the focus. */
+  private nodeTarget(i: number) {
+    if (!this.shown(i)) return 0;
+    if (this.spot) return this.spot.nodes.includes(i) || (this.spot.cross && i >= this.ns) ? 1 : 0.14;
+    if (this.focus >= 0) return i === this.focus || Math.abs(this.corrNow(i, this.focus)) >= 0.5 ? 1 : 0.2;
+    return 1;
+  }
+
+  private bondTarget(b: { i: number; j: number }, c: number) {
+    if (this.mode === 'primary' || this.mode === 'secondary') return 0;
+    if (!this.shown(b.i) || !this.shown(b.j)) return 0;
+    const strong = Math.abs(c) < 0.45 ? 0 : Math.min(0.85, 0.12 + (Math.abs(c) - 0.45) * 1.5);
+    if (this.spot) return this.spot.bonds?.some(([x, y]) => pairKey(x, y) === pairKey(b.i, b.j)) ? Math.max(strong, 0.75) : strong * 0.06;
+    if (this.focus >= 0) {
+      if (b.i !== this.focus && b.j !== this.focus) return strong * 0.05;
+      return Math.abs(c) < 0.3 ? 0 : Math.min(0.9, 0.2 + (Math.abs(c) - 0.3) * 1.4);
+    }
+    if (this.hover >= 0) return b.i === this.hover || b.j === this.hover ? strong : strong * 0.15;
+    return strong;
+  }
+
+  private atomTarget(owner: number) {
+    if (this.mode === 'primary') return 0;
+    if (this.spot) return this.spot.atoms?.includes(owner) ? 1 : 0.12;
+    if (this.focus >= 0) return owner === this.focus ? 1 : 0.2;
+    return 1;
+  }
+
+  /** Opens a node's profile and turns the view toward it; -1 closes it. */
+  select(i: number) {
+    if (i >= 0 && !this.shown(i)) return;
+    if (this.step >= 0 && i >= 0) this.closeGuide(false);
+    this.focus = i;
+    if (i < 0) {
+      this.panel.hidden = true;
+      this.host.classList.remove('panel-open');
+      return;
+    }
+    this.panel.innerHTML = this.profile(i);
+    this.panel.hidden = false;
+    this.panel.scrollTop = 0;
+    this.host.classList.add('panel-open');
+    this.flare[i] = Math.max(this.flare[i], 0.7);
+    if (matchMedia('(max-width: 760px)').matches) this.panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  // ---------- The profile ----------
+
+  private profile(i: number) {
+    const a = this.m.assets[this.keys[i]];
+    const adv = this.level === 'advanced';
+    const beg = this.level === 'beginner';
+    const isSector = i < this.ns;
+    const s = this.sectorInfo(i);
+    const kind = isSector
+      ? `${(a.group ?? 'sensitive').replace(/^./, (c) => c.toUpperCase())} sector`
+      : ({ bond: 'Bonds', credit: 'Credit', fx: 'Currency', commodity: 'Commodity', vol: 'Volatility', crypto: 'Crypto' } as Record<string, string>)[a.kind] ?? 'Market';
+    const glyph = !isSector ? '○' : a.group === 'cyclical' ? '◆' : a.group === 'defensive' ? '▲' : '⬢';
+
+    // Its links to every other node this week, strongest together first.
+    const links = [...Array(this.n).keys()]
+      .filter((j) => j !== i && this.shown(j))
+      .map((j) => ({ j, c: this.corrNow(i, j) }))
+      .sort((p, q) => q.c - p.c);
+    const bars = links
+      .map(
+        (l) => `<button class="pr-bar" data-node="${l.j}">
+          <span class="pr-bar-name">${esc(this.name(l.j))}</span>
+          <span class="pr-bar-track"><span class="pr-bar-fill ${l.c >= 0 ? 'pos' : 'neg'}" style="${l.c >= 0 ? 'left:50%' : `left:${(50 + l.c * 50).toFixed(1)}%`};width:${(Math.abs(l.c) * 50).toFixed(1)}%"></span></span>
+          <span class="pr-bar-val">${rho(l.c)}</span>
+        </button>`,
+      )
+      .join('');
+
+    // Over the year: how in step it was with the sectors, and the link that changed most.
+    const W = this.m.protein.weeks;
+    const peers = [...Array(this.ns).keys()].filter((j) => j !== i);
+    const sync = W.map((_, wi) => peers.reduce((t, j) => t + this.corrNow(i, j, wi), 0) / peers.length);
+    const lo = Math.min(...sync), hi = Math.max(...sync), span = hi - lo || 1;
+    const pts = sync.map((v, k) => `${k ? 'L' : 'M'}${((k / (sync.length - 1)) * 196 + 2).toFixed(1)} ${(34 - ((v - lo) / span) * 30).toFixed(1)}`).join('');
+    const changed = [...Array(this.n).keys()]
+      .filter((j) => j !== i && this.shown(j))
+      .map((j) => ({ j, from: this.corrNow(i, j, 0), to: this.corrNow(i, j, W.length - 1) }))
+      .sort((p, q) => Math.abs(q.to - q.from) - Math.abs(p.to - p.from))[0];
+
+    // Docking: sectors' strongest tie to the other markets, or the other way round.
+    const dock = [...Array(this.n).keys()]
+      .filter((j) => (isSector ? j >= this.ns : j < this.ns))
+      .map((j) => ({ j, c: this.corrNow(i, j) }))
+      .sort((p, q) => Math.abs(q.c) - Math.abs(p.c))
+      .slice(0, 2);
+
+    // Today's relevance: in-play stocks from this sector and chain reactions that touch it.
+    const inPlay = this.m.inPlay.filter((p) => p.sector === this.keys[i]);
+    const chains = this.m.chains.filter((c) => [c.from, c.to].some((k) => k === this.keys[i] || INDUSTRY_SECTOR[k] === this.keys[i]));
+    const verdict = { held: 'held', broke: 'broke', quiet: 'was quiet' };
+
+    const pos = isSector
+      ? `Number ${i + 1} of ${this.ns} on the chain${i > 0 ? `, after ${esc(this.name(i - 1))}` : ''}${i < this.ns - 1 ? `${i > 0 ? ' and' : ','} before ${esc(this.name(i + 1))}` : ''}. ${
+          i < 3
+            ? 'An early-cycle sector: it tends to lead when the economy turns up.'
+            : i < 6
+              ? 'A mid-cycle sector: it tends to do well while growth is steady.'
+              : i < 8
+                ? 'A late-cycle sector: it tends to do well when the economy runs hot and prices rise.'
+                : 'A defensive sector: people pile in when they expect a slowdown.'
+        }`
+      : 'Part of the second chain: the markets outside US stocks that push them around.';
+    const cohesionWord = s?.cohesion == null ? '' : s.cohesion >= 0.65 ? 'move tightly as one block' : s.cohesion >= 0.5 ? 'mostly move together' : 'often go their own ways';
+
+    return `
+      <header class="pr-p-head">
+        <span class="pr-p-glyph" style="color:#${new THREE.Color(this.colorOf(i)).getHexString()}">${glyph}</span>
+        <div><h4>${esc(a.name)}</h4><p>${kind} · ${esc(a.long)}</p></div>
+        <button class="pr-p-close" data-pr="close" aria-label="Close">×</button>
+      </header>
+      <div class="pr-p-today">
+        <span><i>1d</i><b class="${dir(a.d1)}">${signed(a.d1)}</b></span>
+        <span><i>1w</i><b class="${dir(a.d5)}">${signed(a.d5)}</b></span>
+        <span><i>1m</i><b class="${dir(a.d20)}">${signed(a.d20)}</b></span>
+        <span><i>vol</i><b>${a.vol == null ? '–' : `${a.vol.toFixed(0)}%`}</b></span>
+      </div>
+      ${this.surprise(i) >= 1.5 ? `<p class="pr-p-note">Today’s move was about ${this.surprise(i).toFixed(1)}× its usual daily swing.</p>` : ''}
+
+      <section><h5><span>1°</span> Primary · its place</h5><p>${pos}</p></section>
+
+      ${
+        isSector && s
+          ? `<section><h5><span>2°</span> Secondary · its stocks</h5>
+        <p>${s.count} stocks. They ${cohesionWord}${adv ? ` (cohesion ${s.cohesion?.toFixed(2)})` : ''}, and ${s.breadth}% of them rose today.</p>
+        <p class="pr-p-tks"><em>Led</em>${s.leaders.map((x) => `<span><b>${x.t}</b> <i class="${dir(x.d1)}">${signed(x.d1)}</i></span>`).join('')}</p>
+        <p class="pr-p-tks"><em>Lagged</em>${s.laggards.map((x) => `<span><b>${x.t}</b> <i class="${dir(x.d1)}">${signed(x.d1)}</i></span>`).join('')}</p></section>`
+          : ''
+      }
+
+      <section><h5><span>3°</span> Tertiary · its links</h5>
+        ${beg ? '<p>Bars to the right moved with it over the last 60 trading days, bars to the left moved against it. Tap one to jump there.</p>' : ''}
+        <div class="pr-bars">${bars}</div>
+        <div class="pr-year">
+          <svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true"><path d="${pts}"/></svg>
+          <p>${isSector ? 'How in step it was with the other sectors' : 'Its average link to the sectors'} over the year: ${Math.abs(sync[sync.length - 1] - sync[0]) < 0.05 ? 'about the same as a year ago' : sync[sync.length - 1] > sync[0] ? 'more than a year ago' : 'less than a year ago'} (${rho(sync[0])} → ${rho(sync[sync.length - 1])}).${changed ? ` Biggest change: its link with ${esc(this.name(changed.j))}, ${rho(changed.from)} → ${rho(changed.to)}.` : ''}</p>
+        </div>
+      </section>
+
+      ${
+        this.mode === 'quaternary' || !isSector
+          ? `<section><h5><span>4°</span> Quaternary · docking</h5><p>${
+              isSector
+                ? `Its strongest ties to the other markets: ${dock.map((d) => `${esc(this.name(d.j))} (${d.c >= 0 ? 'together' : 'opposite'}, ${rho(d.c)})`).join(' and ')}.`
+                : `It docks most onto ${dock.map((d) => `${esc(this.name(d.j))} (${d.c >= 0 ? 'together' : 'opposite'}, ${rho(d.c)})`).join(' and ')}.`
+            }</p></section>`
+          : ''
+      }
+
+      ${
+        inPlay.length || chains.length
+          ? `<section><h5>Today</h5>
+        ${inPlay.map((p) => `<button class="pr-p-link" data-scroll="cr-card-${p.t}"><b>${p.t}</b> ${esc(p.name)} <i class="${dir(p.d1)}">${signed(p.d1)}</i> · in play ↓</button>`).join('')}
+        ${chains.map((c) => `<p class="pr-p-chain">${esc(this.m.assets[c.from]?.name ?? c.from)} → ${esc(this.m.assets[c.to]?.name ?? c.to)}: the link ${verdict[c.week]} this week.</p>`).join('')}
+      </section>`
+          : ''
+      }`;
+  }
+
+  // ---------- The guide ----------
+
+  private guideSteps(): GuideStep[] {
+    const N = this.ns;
+    const sectors = [...Array(N).keys()];
+    const pairs: { i: number; j: number; c: number }[] = [];
+    for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) pairs.push({ i, j, c: this.corrNow(i, j) });
+    pairs.sort((a, b) => b.c - a.c);
+    const close = pairs[0], far = pairs[pairs.length - 1];
+    const all: { i: number; j: number; c: number }[] = [];
+    for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) if (!(j === i + 1 && (j < N || i >= N))) all.push({ i, j, c: this.corrNow(i, j) });
+    const pos = [...all].sort((a, b) => b.c - a.c).find((p) => p.i !== close.i || p.j !== close.j) ?? all[0];
+    const neg = [...all].sort((a, b) => a.c - b.c)[0];
+    const coh = this.m.sectors.filter((s) => s.cohesion != null && this.keys.includes(s.key)).sort((a, b) => b.cohesion! - a.cohesion!);
+    const tight = this.keys.indexOf(coh[0].key), loose = this.keys.indexOf(coh[coh.length - 1].key);
+    const cross = [...Array(this.n - N).keys()].map((k) => k + N);
+    const dock = cross.flatMap((x) => sectors.map((s) => ({ x, s, c: this.corrNow(x, s) }))).sort((a, b) => Math.abs(b.c) - Math.abs(a.c))[0];
+    const top = [...Array(this.n).keys()].sort((a, b) => this.surprise(b) - this.surprise(a))[0];
+    const nm = (i: number) => `<b>${esc(this.name(i))}</b>`;
+    const topMove = this.m.assets[this.keys[top]]?.d1;
+    return [
+      {
+        title: 'Each shape is a sector',
+        text: `The 11 shapes are the stock market’s sectors. The shape tells you its family: the 20-sided ones are <em>sensitive</em> (they swing with the economy and technology), the 8-sided ones <em>cyclical</em>, the pyramids <em>defensive</em> (people buy them when worried).`,
+        mode: 'quaternary',
+        spot: { nodes: sectors },
+      },
+      {
+        title: 'Primary: the sequence',
+        text: `Unfolded, the sectors sit on one thread in the order they tend to lead through an economic cycle: ${nm(0)} on the left leads early in a recovery, ${nm(N - 1)} on the right holds up best in a slowdown. That order is a convention; everything after this step is measured.`,
+        mode: 'primary',
+        spot: { nodes: sectors, spine: true },
+      },
+      {
+        title: 'Secondary: the stocks',
+        text: `The dots circling each shape are its stocks. A tight coil means they move as one block, like ${nm(tight)}. A loose coil means they go their own ways, like ${nm(loose)}.`,
+        mode: 'secondary',
+        spot: { nodes: [tight, loose], atoms: [tight, loose], spine: true },
+      },
+      {
+        title: 'Tertiary: distance means moving together',
+        text: `Now it folds. The only thing distance shows is how closely two sectors moved over the last ${this.m.corrDays} trading days. ${nm(close.i)} and ${nm(close.j)} moved almost in lockstep (ρ ${rho(close.c)}), so they sit close. ${nm(far.i)} and ${nm(far.j)} barely moved together (ρ ${rho(far.c)}), so they sit apart. ρ runs from 1 (always together) to −1 (always opposite).`,
+        mode: 'tertiary',
+        spot: { nodes: [close.i, close.j, far.i, far.j], bonds: [[close.i, close.j]] },
+      },
+      {
+        title: 'Lines are the strong links',
+        text: `A line only appears when a link is strong. <span class="tog">Blue</span>: ${nm(pos.i)} and ${nm(pos.j)} usually move together (ρ ${rho(pos.c)}). <span class="opp">Orange</span>: ${nm(neg.i)} and ${nm(neg.j)} usually move opposite (ρ ${rho(neg.c)}).`,
+        mode: 'quaternary',
+        spot: { nodes: [pos.i, pos.j, neg.i, neg.j], bonds: [[pos.i, pos.j], [neg.i, neg.j]] },
+      },
+      {
+        title: 'Quaternary: the other markets dock on',
+        text: `The rings are a second chain: bonds, credit, the dollar, gold, oil, copper, fear and Bitcoin. Where they dock onto the sectors is intermarket analysis. The tightest dock right now: ${nm(dock.x)} and ${nm(dock.s)} (${dock.c >= 0 ? 'together' : 'opposite'}, ρ ${rho(dock.c)}).`,
+        mode: 'quaternary',
+        spot: { nodes: [...cross, dock.s], cross: true, bonds: [[dock.x, dock.s]] },
+      },
+      {
+        title: 'Flashes are today’s surprises',
+        text: `A shape flashes when it moved far more than usual: ${nm(top)} moved ${signed(topMove)} today, about ${this.surprise(top).toFixed(1)}× its usual daily swing. Pulses then travel to partners that moved the way their link predicts. Tap any shape to open its profile.`,
+        mode: 'quaternary',
+        spot: { nodes: [top] },
+        flare: top,
+      },
+    ];
+  }
+
+  private guideButton() {
+    return `<button class="pr-g-open" data-pr="guide-open"><span class="pr-g-q">?</span> How to read this</button>`;
+  }
+
+  private renderGuide(open: boolean) {
+    if (!open) {
+      this.guide.className = 'pr-guide';
+      this.guide.innerHTML = this.guideButton();
+      return;
+    }
+    const k = Math.max(0, this.step);
+    const s = this.steps[k];
+    this.guide.className = 'pr-guide open';
+    this.guide.innerHTML = `<div class="pr-g-head"><span class="pr-g-lbl">How to read this · ${k + 1} of ${this.steps.length}</span><button class="pr-g-x" data-pr="guide-close" aria-label="Fold the guide">Fold ▴</button></div>
+        <h4>${s.title}</h4>
+        <p>${s.text}</p>
+        <div class="pr-g-nav">
+          <span class="pr-g-dots">${this.steps.map((_, n) => `<button data-pr="guide-go" data-step="${n}" class="${n === k ? 'on' : ''}" aria-label="Step ${n + 1}"></button>`).join('')}</span>
+          ${k > 0 ? '<button class="btn ghost small" data-pr="guide-back">Back</button>' : ''}
+          <button class="btn small primary" data-pr="${k === this.steps.length - 1 ? 'guide-close' : 'guide-next'}">${k === this.steps.length - 1 ? 'Got it' : 'Next'}</button>
+        </div>`;
+    this.goStep(k);
+  }
+
+  private goStep(k: number) {
+    this.step = k;
+    const s = this.steps[k];
+    if (this.focus >= 0) this.select(-1);
+    this.setMode(s.mode);
+    this.spot = s.spot;
+    if (s.flare != null) {
+      this.flare[s.flare] = 1;
+      setTimeout(() => this.ripple(s.flare), 700);
+    }
+  }
+
+  private closeGuide(rerender = true) {
+    this.step = -1;
+    this.spot = null;
+    this.setMode('quaternary');
+    try {
+      localStorage.setItem(GUIDE_KEY, 'seen');
+    } catch {}
+    if (rerender) this.renderGuide(false);
+    else {
+      this.guide.className = 'pr-guide';
+      this.guide.innerHTML = this.guideButton();
+    }
   }
 
   // ---------- Interaction ----------
@@ -399,17 +820,19 @@ export class Protein {
         this.rx = Math.max(-1.2, Math.min(1.2, this.rx + dy * 0.004));
         this.drag = { x: e.clientX, y: e.clientY };
       }
-      this.pick(e.clientX - r.left, e.clientY - r.top);
+      if (e.pointerType === 'mouse') this.setHover(this.pick(e.clientX - r.left, e.clientY - r.top));
     });
     const end = () => {
       this.drag = null;
       this.wrap.classList.remove('grabbing');
     };
     el.addEventListener('pointerup', (e) => {
-      // A tap without a drag picks a node on touch screens.
+      // A click or tap without a drag opens a profile, or closes it on empty space.
       if (this.moved < 6) {
         const r = el.getBoundingClientRect();
-        this.pick(e.clientX - r.left, e.clientY - r.top);
+        const i = this.pick(e.clientX - r.left, e.clientY - r.top);
+        this.setHover(-1);
+        this.select(i === this.focus ? -1 : i);
       }
       end();
     });
@@ -421,7 +844,45 @@ export class Protein {
       this.stopPlay();
       this.goWeek(+this.slider.value);
     });
-    this.host.querySelector('.pr-play')!.addEventListener('click', () => (this.playing ? this.stopPlay() : this.startPlay()));
+    this.host.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const mode = t.closest<HTMLElement>('[data-mode]');
+      if (mode) {
+        if (this.step >= 0) this.closeGuide();
+        return this.setMode(mode.dataset.mode as Mode);
+      }
+      if (t.closest('.pr-play')) return this.playing ? this.stopPlay() : this.startPlay();
+      const node = t.closest<HTMLElement>('[data-node]');
+      if (node) return this.select(+node.dataset.node!);
+      const scroll = t.closest<HTMLElement>('[data-scroll]');
+      if (scroll) {
+        const card = document.getElementById(scroll.dataset.scroll!);
+        card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card?.classList.add('flash');
+        setTimeout(() => card?.classList.remove('flash'), 1600);
+        return;
+      }
+      const act = t.closest<HTMLElement>('[data-pr]')?.dataset.pr;
+      if (act === 'close') this.select(-1);
+      else if (act === 'guide-open') this.renderGuide(true);
+      else if (act === 'guide-close') this.closeGuide();
+      else if (act === 'guide-next') {
+        this.step++;
+        this.renderGuide(true);
+      } else if (act === 'guide-back') {
+        this.step--;
+        this.renderGuide(true);
+      } else if (act === 'guide-go') {
+        this.step = +t.closest<HTMLElement>('[data-step]')!.dataset.step!;
+        this.renderGuide(true);
+      }
+    });
+    // Hovering a link bar in the profile lights that node in the 3D view.
+    this.panel.addEventListener('pointerover', (e) => {
+      const node = (e.target as HTMLElement).closest<HTMLElement>('[data-node]');
+      this.setHover(node ? +node.dataset.node! : -1);
+    });
+    this.panel.addEventListener('pointerleave', () => this.setHover(-1));
   }
 
   private screen(i: number) {
@@ -431,52 +892,51 @@ export class Protein {
   }
 
   private pick(x: number, y: number) {
-    let best = -1, bd = 22;
+    let best = -1, bd = 24;
     for (let i = 0; i < this.n; i++) {
+      if (this.vis[i] < 0.3) continue;
       const s = this.screen(i);
       const d = Math.hypot(s.x - x, s.y - y);
       if (d < bd) (bd = d), (best = i);
     }
-    this.setHover(best);
+    return best;
   }
 
   private setHover(i: number) {
     if (i === this.hover) return;
     this.hover = i;
-    if (i < 0) {
+    this.wrap.classList.toggle('pointing', i >= 0);
+    if (i < 0 || i === this.focus) {
       this.tip.hidden = true;
       return;
     }
     const a = this.m.assets[this.keys[i]];
-    const w = this.m.protein.weeks[this.week];
     const links = [...Array(this.n).keys()]
-      .filter((j) => j !== i)
-      .map((j) => ({ j, c: w.corr[pairIndex(i, j, this.n)] }))
+      .filter((j) => j !== i && this.shown(j))
+      .map((j) => ({ j, c: this.corrNow(i, j) }))
       .sort((p, q) => q.c - p.c);
-    const name = (j: number) => this.m.assets[this.keys[j]]?.name ?? this.keys[j];
-    const fmt = (c: number) => `${c < 0 ? '−' : ''}${Math.abs(c).toFixed(2)}`;
+    const adv = this.level === 'advanced';
     const together = links.slice(0, 3);
     const opposite = links.filter((l) => l.c < -0.2).slice(-2).reverse();
-    const adv = this.level === 'advanced';
-    const move = a.kind === 'rate' && a.bp1 != null ? `${a.bp1 >= 0 ? '+' : '−'}${Math.abs(a.bp1)} bp` : a.d1 == null ? '' : `${a.d1 >= 0 ? '+' : '−'}${Math.abs(a.d1).toFixed(1)}%`;
-    this.tip.innerHTML = `<b>${a.name}</b> <span class="${(a.d1 ?? 0) >= 0 ? 'up' : 'down'}">${move}</span>${this.week === this.folds.length - 1 ? ' today' : ''}
-      <span class="pr-tip-row">Moves with: ${together.map((l) => `${name(l.j)}${adv ? ` ${fmt(l.c)}` : ''}`).join(', ')}</span>
-      ${opposite.length ? `<span class="pr-tip-row">Opposite: ${opposite.map((l) => `${name(l.j)}${adv ? ` ${fmt(l.c)}` : ''}`).join(', ')}</span>` : ''}`;
+    const move = a.kind === 'rate' && a.bp1 != null ? `${a.bp1 >= 0 ? '+' : '−'}${Math.abs(a.bp1)} bp` : signed(a.d1);
+    this.tip.innerHTML = `<b>${esc(a.name)}</b> <span class="${dir(a.d1)}">${move}</span>${this.week === this.folds.length - 1 ? ' today' : ''}
+      <span class="pr-tip-row">Moves with: ${together.map((l) => `${esc(this.name(l.j))}${adv ? ` ${rho(l.c)}` : ''}`).join(', ')}</span>
+      ${opposite.length ? `<span class="pr-tip-row">Opposite: ${opposite.map((l) => `${esc(this.name(l.j))}${adv ? ` ${rho(l.c)}` : ''}`).join(', ')}</span>` : ''}
+      <span class="pr-tip-row pr-tip-hint">Click for its profile</span>`;
     this.tip.hidden = false;
   }
 
   private goWeek(w: number) {
     if (w === this.week) return;
     this.prevWeek = this.week;
-    this.start = this.cur.map((p) => p.clone());
     this.week = w;
-    this.t = 0;
+    if (this.mode !== 'primary') this.retarget();
     this.slider.value = String(w);
     this.setWeekLabel();
-    if (this.hover >= 0) {
-      const h = this.hover;
-      this.hover = -1;
-      this.setHover(h);
+    if (this.focus >= 0) {
+      const top = this.panel.scrollTop;
+      this.panel.innerHTML = this.profile(this.focus);
+      this.panel.scrollTop = top;
     }
   }
 
@@ -487,6 +947,8 @@ export class Protein {
   }
 
   private startPlay() {
+    if (this.step >= 0) this.closeGuide();
+    if (this.mode === 'primary') this.setMode('quaternary');
     if (this.week === this.folds.length - 1) this.goWeek(0);
     this.host.querySelector('.pr-play')!.textContent = '❚❚ Pause';
     this.playing = window.setInterval(() => {
@@ -507,14 +969,20 @@ export class Protein {
   private frame = () => {
     this.raf = 0;
     if (!this.running || !this.visible || document.hidden) return;
-    const dt = 0.016;
+    // Real elapsed time, so the motion runs at the same speed on a slow phone as on a fast laptop.
+    const now = performance.now();
+    const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0.016;
+    this.last = now;
     this.time += dt;
     const ease = (x: number) => 1 - (1 - x) ** 3;
-    if (this.t < 1) this.t = Math.min(1, this.t + dt / 0.38);
+    // Eases a value toward its target; k is the share covered per 60th of a second.
+    const near = (from: number, to: number, k = 0.12) => from + (to - from) * (1 - (1 - k) ** (dt * 60));
+    if (this.t < 1) this.t = Math.min(1, this.t + dt / (this.playing ? 0.38 : 0.9));
     const e = ease(this.t);
-    const to = this.folds[this.week];
+    const to = this.target();
     for (let i = 0; i < this.n; i++) this.cur[i].lerpVectors(this.start[i], to[i], e);
     const P = this.cur;
+    const still = reduced();
 
     const spine = new THREE.CatmullRomCurve3(P.slice(0, this.ns));
     const crossCurve = new THREE.CatmullRomCurve3(P.slice(this.ns));
@@ -525,23 +993,40 @@ export class Protein {
     };
     writeCurve(this.spine, spine);
     writeCurve(this.spineX, crossCurve);
+    this.spineVis = near(this.spineVis, this.spot ? (this.spot.spine ? 1 : 0.15) : this.focus >= 0 ? 0.35 : 1);
+    this.spineXVis = near(this.spineXVis, this.mode !== 'quaternary' ? 0 : this.spot ? (this.spot.cross ? 1 : 0.1) : this.focus >= 0 ? 0.3 : 1);
+    (this.spine.material as THREE.LineBasicMaterial).opacity = (this.mode === 'primary' ? 0.95 : 0.6) * this.spineVis;
+    (this.spineX.material as THREE.LineBasicMaterial).opacity = 0.5 * this.spineXVis;
+    this.spineX.visible = this.spineXVis > 0.02;
 
-    const still = reduced();
     this.nodes.forEach((o, i) => {
+      this.vis[i] = near(this.vis[i], this.nodeTarget(i));
+      o.visible = this.vis[i] > 0.02;
+      this.nodeMats[i].forEach(({ mat, base }) => (mat.opacity = base * this.vis[i]));
       o.position.copy(P[i]);
       if (!still) {
         o.rotation.y = this.time * (0.25 + (i % 3) * 0.12);
         o.rotation.x = this.time * 0.18;
       }
-      o.scale.setScalar(1 + this.flare[i] * 0.8 + (i === this.hover ? 0.35 : 0));
+      o.scale.setScalar(1 + this.flare[i] * 0.8 + (i === this.hover || i === this.focus ? 0.4 : 0));
     });
 
-    const A = this.atoms, ap = A.points.geometry.attributes.position as THREE.BufferAttribute;
+    const A = this.atoms;
+    const ap = A.points.geometry.attributes.position as THREE.BufferAttribute;
+    const ac = A.points.geometry.attributes.color as THREE.BufferAttribute;
+    const pm = A.points.material as THREE.PointsMaterial;
+    pm.size = near(pm.size, this.mode === 'secondary' ? 0.26 : 0.17);
+    const col = new THREE.Color();
     for (let k = 0; k < A.owner.length; k++) {
-      const c = P[A.owner[k]], a = A.phase[k] * Math.PI * 2 + (still ? 0 : this.time * 0.45), r = A.radius[k];
+      const o = A.owner[k];
+      const c = P[o], a = A.phase[k] * Math.PI * 2 + (still ? 0 : this.time * 0.45), r = A.radius[k] * (this.mode === 'secondary' ? 1.35 : 1);
       ap.setXYZ(k, c.x + Math.cos(a) * r, c.y + (A.phase[k] - 0.5) * 0.7, c.z + Math.sin(a) * r);
+      A.vis[k] = near(A.vis[k], this.atomTarget(o));
+      col.copy(this.pal.faint).lerp(A.full[k], A.vis[k]);
+      ac.setXYZ(k, col.r, col.g, col.b);
     }
     ap.needsUpdate = true;
+    ac.needsUpdate = true;
 
     const cA = this.m.protein.weeks[this.prevWeek].corr;
     const cB = this.m.protein.weeks[this.week].corr;
@@ -552,11 +1037,12 @@ export class Protein {
       pos.setXYZ(0, P[b.i].x, P[b.i].y, P[b.i].z);
       pos.setXYZ(1, P[b.j].x, P[b.j].y, P[b.j].z);
       pos.needsUpdate = true;
-      const mat = b.line.material as THREE.LineBasicMaterial;
-      mat.color.setHex(c >= 0 ? this.pal.together : this.pal.opposite);
-      const lit = this.hover < 0 || b.i === this.hover || b.j === this.hover;
-      const base = Math.abs(c) < 0.45 ? 0 : Math.min(0.85, 0.12 + (Math.abs(c) - 0.45) * 1.5);
-      mat.opacity = (lit ? base : base * 0.15) + Math.max(this.flare[b.i], this.flare[b.j]) * base * 0.4;
+      const lm = b.line.material as THREE.LineBasicMaterial;
+      lm.color.setHex(c >= 0 ? this.pal.together : this.pal.opposite);
+      const want = this.bondTarget(b, c);
+      b.a = near(b.a, want + (want > 0 ? Math.max(this.flare[b.i], this.flare[b.j]) * 0.15 : 0));
+      lm.opacity = b.a;
+      b.line.visible = b.a > 0.01;
     }
 
     // The heartbeat along the backbone: it lights each sector as it passes.
@@ -571,10 +1057,12 @@ export class Protein {
       const h = spine.getPoint(u);
       (p.head.geometry.attributes.position as THREE.BufferAttribute).setXYZ(0, h.x, h.y, h.z);
       p.head.geometry.attributes.position.needsUpdate = true;
+      (p.line.material as THREE.LineBasicMaterial).opacity = 0.9 * this.spineVis;
+      (p.head.material as THREE.PointsMaterial).opacity = this.spineVis;
       const seg = Math.round(u * (this.ns - 1));
       if (Math.abs(u * (this.ns - 1) - seg) < 0.05 && seg !== p.last) {
         p.last = seg;
-        this.flare[seg] = Math.max(this.flare[seg], 0.35);
+        if (this.vis[seg] > 0.5) this.flare[seg] = Math.max(this.flare[seg], 0.35);
       }
     }
 
@@ -584,8 +1072,8 @@ export class Protein {
         this.queued.splice(q, 1);
       }
 
-    // Today's ripples, one every few seconds, on the latest fold only.
-    if (!still && this.week === this.folds.length - 1 && (this.nextRipple -= dt) <= 0) {
+    // Today's ripples, one every few seconds, on the latest fold, when nothing else has the stage.
+    if (!still && !this.spot && this.focus < 0 && this.mode !== 'primary' && this.week === this.folds.length - 1 && (this.nextRipple -= dt) <= 0) {
       this.nextRipple = 2.6 + Math.random() * 1.6;
       this.ripple();
     }
@@ -618,28 +1106,58 @@ export class Protein {
       r.position.copy(wp);
       r.lookAt(this.camera.position);
       r.scale.setScalar(0.5 + (1 - this.flare[i]) * 0.9);
-      (r.material as THREE.LineBasicMaterial).opacity = this.flare[i] ** 1.5 * 0.85;
-      this.flare[i] *= 0.968;
+      (r.material as THREE.LineBasicMaterial).opacity = this.flare[i] ** 1.5 * 0.85 * this.vis[i];
+      this.flare[i] *= 0.968 ** (dt * 60);
     });
 
+    // Turning: free spin normally; the unfolded chain settles face-on; a focused node stops the spin.
     if (!this.drag) {
-      this.vy *= 0.96;
-      this.ry += this.vy + (still ? 0 : 0.0016);
+      this.vy *= 0.96 ** (dt * 60);
+      if (this.mode === 'primary') {
+        const face = Math.round(this.ry / (Math.PI * 2)) * Math.PI * 2;
+        this.ry = near(this.ry, face, 0.05);
+        this.rx = near(this.rx, -0.12, 0.05);
+      } else this.ry += (this.vy + (still || this.focus >= 0 || this.spot ? 0 : 0.0016)) * dt * 60;
     }
     this.root.rotation.set(this.rx, this.ry, 0);
+
+    const w = this.wrap.clientWidth, h = this.wrap.clientHeight;
+    // The camera leans in toward a focused node, and the view shifts clear of the profile panel.
+    const look = new THREE.Vector3();
+    // The unfolded chain is wide, so a narrow screen steps back to fit all of it.
+    const want = new THREE.Vector3(0, 0, this.zBase * (this.mode === 'primary' && w < 560 ? 1.3 : 1));
+    if (this.focus >= 0) {
+      this.nodes[this.focus].getWorldPosition(look);
+      want.set(look.x * 0.8, look.y * 0.8, look.z + this.zBase * 0.75);
+    }
+    const glide = 1 - 0.94 ** (dt * 60);
+    this.camPos.lerp(want, glide);
+    this.camLook.lerp(look, glide);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+    // Positive: the profile panel covers the right, so shift left. Negative: the guide covers the left.
+    const side = w <= 760 ? 0 : this.focus >= 0 ? PANEL_W : this.step >= 0 ? -GUIDE_W : 0;
+    this.offset = near(this.offset, side, 0.1);
+    if (this.offset > 0.5) this.camera.setViewOffset(w + this.offset, h, this.offset, 0, w, h);
+    else if (this.offset < -0.5) this.camera.setViewOffset(w - this.offset, h, 0, 0, w, h);
+    else this.camera.clearViewOffset();
     this.renderer.render(this.scene, this.camera);
 
+    // A label fades when its node sits on the far side of the fold from the camera.
+    const centre = this.camera.position.distanceTo(this.camLook);
     for (let i = 0; i < this.n; i++) {
       const s = this.screen(i);
+      const back = this.camera.position.distanceTo(this.nodes[i].getWorldPosition(wp)) > centre + 2.5;
       const l = this.labels[i];
-      l.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -190%)`;
-      const lit = this.hover < 0 ? this.flare[i] > 0.4 : i === this.hover;
+      // On the unfolded chain, every other label sits below so neighbours don't collide.
+      const below = this.mode === 'primary' && i < this.ns && i % 2 === 1;
+      l.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, ${below ? '110%' : '-190%'})`;
+      const lit = i === this.hover || i === this.focus || (this.spot?.nodes.includes(i) ?? false) || (this.hover < 0 && !this.spot && this.focus < 0 && this.flare[i] > 0.4);
       l.classList.toggle('lit', lit);
-      l.classList.toggle('back', s.z > 0.985 || (this.hover >= 0 && i !== this.hover));
+      l.style.opacity = String(this.vis[i] < 0.05 ? 0 : back ? Math.min(0.4, this.vis[i]) : Math.max(0.3, this.vis[i]));
     }
-    if (this.hover >= 0) {
+    if (this.hover >= 0 && !this.tip.hidden) {
       const s = this.screen(this.hover);
-      const w = this.wrap.clientWidth;
       this.tip.style.transform = `translate(${Math.min(w - 250, Math.max(8, s.x + 16)).toFixed(0)}px, ${(s.y + 14).toFixed(0)}px)`;
     }
     this.raf = requestAnimationFrame(this.frame);
@@ -651,15 +1169,18 @@ export class Protein {
     const w = this.wrap.clientWidth || this.host.clientWidth;
     const h = w < 560 ? H_PHONE : H_DESK;
     this.wrap.style.height = `${h}px`;
+    this.host.style.setProperty('--stage-h', `${h}px`);
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     // Pull back on narrow screens so the whole fold fits.
-    this.camera.position.z = w < 560 ? 22 : 18;
+    this.zBase = w < 560 ? 22 : 18;
+    if (this.focus < 0) this.camPos.set(0, 0, this.zBase);
     this.camera.updateProjectionMatrix();
   }
 
   resume() {
     this.running = true;
+    this.last = 0;
     if (!this.raf) this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -672,7 +1193,7 @@ export class Protein {
 
   applyTheme() {
     this.pal = palette();
-    const blending = isDark() ? THREE.AdditiveBlending : THREE.NormalBlending;
+    const blending = this.blending();
     this.scene.traverse((o) => {
       const mat = (o as THREE.Line).material as THREE.Material | undefined;
       if (mat) {
@@ -680,26 +1201,24 @@ export class Protein {
         mat.needsUpdate = true;
       }
     });
-    this.nodes.forEach((o, i) => o.traverse((c) => ((c as THREE.Line).material as THREE.LineBasicMaterial | undefined)?.color?.setHex(this.colorOf(i))));
+    this.nodeMats.forEach((mats, i) => mats.forEach(({ mat }) => mat.color.setHex(this.colorOf(i))));
     this.rings.forEach((r, i) => (r.material as THREE.LineBasicMaterial).color.setHex(this.colorOf(i)));
     (this.spine.material as THREE.LineBasicMaterial).color.setHex(this.pal.spine);
     (this.spineX.material as THREE.LineBasicMaterial).color.setHex(this.pal.cross);
-    const cols = this.atoms.points.geometry.attributes.color as THREE.BufferAttribute;
-    this.atoms.owner.forEach((i, k) => {
-      const c = new THREE.Color(this.colorOf(i));
-      cols.setXYZ(k, c.r, c.g, c.b);
-    });
-    cols.needsUpdate = true;
+    this.atoms.full = this.atoms.owner.map((i) => new THREE.Color(this.colorOf(i)));
     this.ambient.forEach((p) => {
       (p.line.material as THREE.LineBasicMaterial).color.setHex(this.pal.pulse);
       (p.head.material as THREE.PointsMaterial).color.setHex(this.pal.pulse);
     });
+    if (this.focus >= 0) this.panel.innerHTML = this.profile(this.focus);
   }
 
   dispose() {
     this.pause();
     this.observer.disconnect();
     removeEventListener('resize', this.onResize);
+    removeEventListener('keydown', this.onKey);
+    document.removeEventListener('visibilitychange', this.onVisible);
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose();
