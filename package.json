@@ -10,13 +10,17 @@
     "fetch-data": "node scripts/fetch-data.mjs",
     "build-map": "node scripts/build-map.mjs",
     "build-icons": "node scripts/build-icons.mjs",
-    "daily": "node scripts/daily.mjs"
+    "daily": "node scripts/daily.mjs",
+    "market": "node scripts/market.mjs",
+    "market-universe": "node scripts/market-universe.mjs"
   },
   "dependencies": {
-    "lightweight-charts": "4.2.0"
+    "lightweight-charts": "4.2.0",
+    "three": "^0.170.0"
   },
   "devDependencies": {
     "@types/d3-geo": "^3.1.0",
+    "@types/three": "^0.170.0",
     "d3-geo": "^3.1.1",
     "sharp": "^0.33.5",
     "topojson-client": "^3.1.0",

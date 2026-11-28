@@ -25,10 +25,13 @@ jobs:
           node-version: 22
       # The script only uses Node's built-ins, so no npm install is needed.
       - run: node scripts/daily.mjs
+      # The Chart Room's data. If Yahoo hiccups here, the Game of the Day still publishes.
+      - run: node scripts/market.mjs
+        continue-on-error: true
       - name: Commit the new game
         id: commit
         run: |
-          git add public/daily
+          git add public/daily public/market
           if git diff --cached --quiet; then
             echo "No new trading day (weekend or holiday); nothing to publish."
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -36,7 +39,7 @@ jobs:
           fi
           git config user.name "atlas-daily[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Game of the Day: $(jq -r .latest public/daily/index.json)"
+          git commit -m "Game of the Day and Chart Room: $(jq -r .latest public/daily/index.json)"
           git push
           echo "changed=true" >> "$GITHUB_OUTPUT"
       # A push made by this workflow doesn't trigger the deploy by itself, so start it here.
