@@ -58,6 +58,16 @@ Every War Room game should feel new while teaching the same core ideas. Two rout
 - ~~Run the daily job automatically~~ Done: `.github/workflows/daily.yml` runs weekdays at 22:30 UTC, commits the file and redeploys. It can also be started by hand from the repo's Actions tab
 - Maybe: a small archive of past games, and a War Room-style "why it moved" line once real headlines exist
 
+## Built in v0.8 · Chart Room (phases 1 to 3)
+- **Data** (`npm run market`, nightly with the Game of the Day): the S&P 500 (`scripts/market-universe.json`, rebuilt from Wikipedia by `npm run market-universe`), all 11 sectors, airlines, homebuilders, regional banks, chipmakers, and the cross-market set (bonds, junk bonds, the dollar, gold, oil, copper, natural gas, VIX, Bitcoin, developed and emerging markets). Writes `public/market/latest.json`, about 80 KB
+- **Page**: the tide (risk-on, risk-off or mixed, with the facts behind it), stocks in play with who moved with them and one question each, chain reactions checked against this week and the last 3 months, sectors with breadth and cohesion, and a Beginner, Intermediate, Advanced toggle
+- **The protein** (three.js, loaded only on this page): sectors as a chain in economic-cycle order, other markets as a second chain, folded by real 60-day correlations; a year of weekly folds with a replay; pulses from today's real moves along links that held
+
+## Chart Room: next phases
+- **Phase 4, the Logbook**: save an idea (stock, up or down, 5, 10 or 20 days, one line why) with the market's context at the time; grade it automatically; a full page under Learn
+- **Phase 5, protein v2**: zoom between the four structure levels, click a sector to unfold its stocks, click from protein to card and back, lead-and-lag flow along links, spin speed from volatility, label collision avoidance
+- **Phase 6**: sector rotation chart and correlation table for Advanced; reorganize the site into Home, Market, Practice and Learn once the Chart Room has been lived with
+
 ## Next up
 - **Prediction drills**: freeze the chart and ask "up, down or sideways over the next 10 bars?" 5-second reps, spaced repetition on the patterns you miss
 - **Real historical headlines**: attach real news to the bar it happened on, rewritten by Claude (offline, at data-build time) so it doesn't give away the ticker

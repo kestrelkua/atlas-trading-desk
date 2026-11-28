@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;0,800;1,400&family=Alegreya+Sans+SC:wght@500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;0,800;1,400&family=Alegreya+Sans+SC:wght@500;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
   </head>
@@ -37,6 +37,7 @@
       <nav class="tabs" role="tablist">
         <button data-view="sim" class="active" role="tab">Simulator</button>
         <button data-view="war" role="tab">War Room</button>
+        <button data-view="room" role="tab">Chart Room</button>
         <button data-view="daily" role="tab">Game of the Day</button>
         <button data-view="lessons" role="tab">Lessons &amp; Progress</button>
       </nav>
@@ -134,6 +135,8 @@
         </div>
       </aside>
     </main>
+
+    <main id="view-room" class="room" hidden></main>
 
     <main id="view-daily" class="daily" hidden></main>
 

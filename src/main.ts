@@ -14,6 +14,7 @@ import { SKILLS, scoreRound } from './skills';
 import { TUTORIAL_CHART, TUTORIAL_NEWS_BAR, Tutorial, tutorialResult } from './tutorial';
 import { WarRoom } from './war';
 import { DailyView, dailyLabel, dailyPlays, dailyResult, loadDailyGame } from './daily';
+import { ChartRoomView } from './chartroom';
 import { clearWelcome, esc, getWelcome, homeView, noteToShow, periodOf, setWelcome, startPulse, wireHome, type HomeContext } from './home';
 import { passportView, takeNewStamp } from './passport';
 import { loadWarProfile, resetWarProfile } from './warlearn';
@@ -64,6 +65,7 @@ const state = {
 const chart = new ChartView($('#chart-main'), $('#chart-macd'));
 const war = new WarRoom();
 const daily = new DailyView($('#view-daily'));
+const room = new ChartRoomView($('#view-room'));
 
 const tutorial = new Tutorial({
   resume: () => {
@@ -927,12 +929,14 @@ function showView(view: string) {
   if (view !== 'sim' && tutorial.active && !tutorial.free) return;
   document.body.dataset.view = view;
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.view === view));
-  for (const v of ['home', 'sim', 'war', 'daily', 'lessons']) $(`#view-${v}`).hidden = v !== view;
+  for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons']) $(`#view-${v}`).hidden = v !== view;
   if (view !== 'sim' && state.phase === 'playing') togglePlay();
   if (view !== 'sim') saveSim();
   if (view !== 'war') war.pause();
   if (view !== 'daily') daily.pause();
   if (view === 'daily') daily.open();
+  if (view !== 'room') room.pause();
+  if (view === 'room') room.open();
   if (view === 'lessons') renderLessons();
   if (view === 'war') war.ensureStarted();
   if (view === 'home') {
@@ -1079,6 +1083,7 @@ function applyTheme(t: string) {
   chart.applyTheme();
   war.applyTheme();
   daily.applyTheme();
+  room.applyTheme();
   drawPositionLines();
   drawLiquidity();
   state.levels.forEach((p, i) => chart.setLine(`lvl-${i + 1}`, p, { color: css('--gold'), title: 'Level', style: LineStyle.Dotted }));
