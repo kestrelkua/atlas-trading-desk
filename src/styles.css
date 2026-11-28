@@ -3109,11 +3109,6 @@ body[data-view='home'] #help-btn {
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
-.daily-ind-about {
-  text-align: center;
-  max-width: 34rem;
-  margin: 0.45rem auto 0;
-}
 .daily-call-list {
   list-style: none;
   padding: 0;
