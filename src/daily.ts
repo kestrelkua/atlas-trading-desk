@@ -222,7 +222,6 @@ export class DailyView {
           <div class="daily-ind" role="group" aria-label="Indicators">
             ${IND.map((x) => `<button class="chip ind-chip" data-daily="ind" data-id="${x.id}" aria-pressed="false" style="--c:var(${x.color})"><i class="ind-dot"></i>${x.label}<span class="ind-wait"></span></button>`).join('')}
           </div>
-          <p class="muted small daily-ind-about" hidden></p>
           <div class="daily-prompt" aria-live="polite"></div>
         </section>
         <section class="daily-guess" hidden></section>
@@ -317,11 +316,6 @@ export class DailyView {
   private toggleInd(id: Ind) {
     if (this.on.has(id)) this.on.delete(id);
     else this.on.add(id);
-    const x = IND.find((i) => i.id === id)!;
-    const about = this.root.querySelector<HTMLElement>('.daily-ind-about')!;
-    const left = x.from - (this.shown - 1);
-    about.hidden = !this.on.has(id);
-    about.innerHTML = `<b>${x.label}.</b> ${esc(x.about)}${left > 0 ? ` <i>Not enough days yet: it starts drawing in ${left}.</i>` : ''}`;
     this.drawIndicators();
   }
 
