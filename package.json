@@ -10,7 +10,9 @@
     "fetch-data": "node scripts/fetch-data.mjs",
     "build-map": "node scripts/build-map.mjs",
     "build-icons": "node scripts/build-icons.mjs",
-    "daily": "node scripts/daily.mjs"
+    "daily": "node scripts/daily.mjs",
+    "market": "node scripts/market.mjs",
+    "market-universe": "node scripts/market-universe.mjs"
   },
   "dependencies": {
     "lightweight-charts": "4.2.0"
