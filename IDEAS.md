@@ -63,6 +63,12 @@ Every War Room game should feel new while teaching the same core ideas. Two rout
 - **Page**: the tide (risk-on, risk-off or mixed, with the facts behind it), stocks in play with who moved with them and one question each, chain reactions checked against this week and the last 3 months, sectors with breadth and cohesion, and a Beginner, Intermediate, Advanced toggle
 - **The protein** (three.js, loaded only on this page): sectors as a chain in economic-cycle order, other markets as a second chain, folded by real 60-day correlations; a year of weekly folds with a replay; pulses from today's real moves along links that held
 
+## Built in v0.9 · The tour and the new layout
+- **Four sections**: Home, Market (Chart Room, Game of the Day), Practice (Simulator, War Room), Learn. Each section remembers its last room; a gold dot marks an unplayed Game of the Day
+- **The welcome tour** (`src/tour.ts`, three.js): one camera pull-back from a real Game of the Day candle (call the next day) to its chart, its sector, tonight's fold and a globe of real financial centers. Ends on the point, a level question, and a three-step path. Shown once to everyone after this update; "Take the tour again" on Home
+- **The path**: tutorial, Game of the Day, Chart Room guide. Home's top card offers the next step until all three are done; the guide earns a new stamp, Chart reader
+- **Protein**: a how-to-read guide that lights up each part, a profile for every shape, and a 1° to 4° structure switch
+
 ## Chart Room: next phases
 - **Phase 4, the Logbook**: save an idea (stock, up or down, 5, 10 or 20 days, one line why) with the market's context at the time; grade it automatically; a full page under Learn
 - **Phase 5, protein v2**: zoom between the four structure levels, click a sector to unfold its stocks, click from protein to card and back, lead-and-lag flow along links, spin speed from volatility, label collision avoidance

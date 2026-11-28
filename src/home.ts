@@ -26,6 +26,8 @@ export interface HomeContext {
   pulse: { sectors: SectorPulse[]; asOf: string } | null;
   /** The latest Game of the Day, once its file has loaded. */
   daily: { label: string; played: boolean } | null;
+  /** The next unfinished step of the first path, if any. */
+  path: { n: number; of: number; title: string; sub: string; go: string; guide?: boolean } | null;
 }
 
 export interface SectorPulse {
@@ -123,7 +125,8 @@ function greeting(now: Date) {
 const dayNumber = (d: Date) => Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(2026, 0, 1)) / 86_400_000);
 
 interface Option {
-  go: 'sim' | 'war';
+  go: string;
+  guide?: boolean;
   mode?: 'daily' | 'intraday';
   kicker: string;
   title: string;
@@ -136,8 +139,12 @@ interface Option {
  * round otherwise.
  */
 function options(c: HomeContext, now: Date): Option[] {
-  if (c.fresh) return [{ go: 'sim', kicker: 'Start here', title: 'Your first round', sub: 'A guided four minutes on a real chart. No experience needed.' }];
   const out: Option[] = [];
+  // The first path comes before everything else until it's walked.
+  if (c.path) {
+    out.push({ go: c.path.go, guide: c.path.guide, kicker: `Your path · step ${c.path.n} of ${c.path.of}`, title: esc(c.path.title), sub: esc(c.path.sub) });
+    if (c.fresh) return out;
+  } else if (c.fresh) return [{ go: 'sim', kicker: 'Start here', title: 'Your first round', sub: 'A guided four minutes on a real chart. No experience needed.' }];
   const resumes = [c.sim && { ...c.sim, go: 'sim' as const }, c.war && { ...c.war, go: 'war' as const }].filter(Boolean).sort((a, b) => b!.at - a!.at);
   for (const r of resumes) {
     out.push({
@@ -165,7 +172,7 @@ function card(c: HomeContext, now: Date) {
   const skip = read<{ day: string; n: number }>(SKIP_KEY, { day: '', n: 0 });
   const n = skip.day === today(now) ? skip.n % list.length : 0;
   const o = list[n];
-  return `<button class="next-card" data-go="${o.go}"${o.mode ? ` data-sim-mode="${o.mode}"` : ''}>
+  return `<button class="next-card" data-go="${o.go}"${o.guide ? ' data-guide' : ''}${o.mode ? ` data-sim-mode="${o.mode}"` : ''}>
       <span class="next-kicker">${o.kicker}</span><span class="next-title">${o.title}</span><span class="next-sub">${o.sub}</span><span class="next-arrow" aria-hidden="true">→</span>
     </button>
     ${list.length > 1 ? '<button class="link-btn not-today" data-home="skip">Not today</button>' : ''}`;
@@ -228,16 +235,20 @@ export function homeView(c: HomeContext, now = new Date()) {
       ${c.fresh ? '' : `<div class="week" aria-label="Days played this week">${dots}</div>`}
       ${card(c, now)}
       <nav class="doors" aria-label="Where to">
-        <button class="door" data-go="sim">${DOOR_ART.sim}<span class="door-text"><span class="door-title">Simulator</span><span class="door-sub">One stock, one chart. Learn to read it and trade it.</span></span></button>
-        <button class="door" data-go="war">${DOOR_ART.war}<span class="door-text"><span class="door-title">War Room</span><span class="door-sub">Zoom out: follow the money when the world shakes.</span></span></button>
+        <p class="door-group">Market</p>
         <button class="door" data-go="room">${DOOR_ART.room}<span class="door-text"><span class="door-title">Chart Room</span><span class="door-sub">The whole market tonight: what moved, what moved with it, and what broke.</span></span></button>
         <button class="door" data-go="daily">${DOOR_ART.daily}<span class="door-text"><span class="door-title">Game of the Day</span><span class="door-sub">${
           c.daily ? (c.daily.played ? `✓ Played ${esc(c.daily.label)}. A new stock after the next close.` : `${esc(c.daily.label)} · one real stock, under five minutes.`) : 'One real stock a day, under five minutes.'
         }</span></span></button>
+        <p class="door-group">Practice</p>
+        <button class="door" data-go="sim">${DOOR_ART.sim}<span class="door-text"><span class="door-title">Simulator</span><span class="door-sub">One stock, one chart. Learn to read it and trade it.</span></span></button>
+        <button class="door" data-go="war">${DOOR_ART.war}<span class="door-text"><span class="door-title">War Room</span><span class="door-sub">Zoom out: follow the money when the world shakes.</span></span></button>
+        <p class="door-group">Learn</p>
         <button class="door" data-go="lessons">${DOOR_ART.lessons}<span class="door-text"><span class="door-title">Lessons &amp; Progress</span><span class="door-sub">Your skills, your passport, and what to practice next.</span></span></button>
       </nav>
       ${c.pulse ? pulseHtml(c.pulse) : ''}
       ${c.weather ? `<p class="weather"><span class="weather-lbl">Market weather</span> ${c.weather}</p>` : ''}
+      <p class="tour-again"><button class="link-btn" data-tour>Take the tour again</button></p>
       <figure class="thought">
         <blockquote>“${esc(quote)}”</blockquote>
         <figcaption>${esc(who)}</figcaption>

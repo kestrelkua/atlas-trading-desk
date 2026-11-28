@@ -300,8 +300,9 @@ export class ChartRoomView {
   private data: MarketData | null = null;
   private level: Level = getLevel();
   private opened = false;
+  private wantGuide = false;
   /** The 3D protein, loaded on demand with three.js. */
-  private protein: { dispose(): void; applyTheme(): void; pause(): void; resume(): void } | null = null;
+  private protein: { dispose(): void; applyTheme(): void; pause(): void; resume(): void; openGuide(): void } | null = null;
 
   constructor(private root: HTMLElement) {
     root.addEventListener('click', (e) => this.onClick(e));
@@ -322,6 +323,22 @@ export class ChartRoomView {
 
   pause() {
     this.protein?.pause();
+  }
+
+  /** Sets the level from outside (the welcome tour asks), redrawing if the room is open. */
+  useLevel(l: Level) {
+    this.level = l;
+    setLevel(l);
+    if (this.opened && this.data) this.render();
+  }
+
+  /** Opens the structure guide: now if the 3D view is up, or as soon as it loads. */
+  openGuide() {
+    try {
+      localStorage.removeItem('atlas.protein.guide');
+    } catch {}
+    if (this.protein) this.protein.openGuide();
+    else this.wantGuide = true;
   }
 
   applyTheme() {
@@ -416,6 +433,10 @@ export class ChartRoomView {
       if (!el.isConnected) return;
       el.innerHTML = '';
       this.protein = new Protein(el, this.data, this.level);
+      if (this.wantGuide) {
+        this.wantGuide = false;
+        setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+      }
     } catch (e) {
       console.warn(e);
       el.innerHTML = '<p class="muted cr-protein-wait">The 3D view couldn’t start on this device.</p>';
