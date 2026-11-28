@@ -3072,3 +3072,80 @@ body[data-view='home'] #help-btn {
     font-size: 1.1rem;
   }
 }
+
+/* Game of the Day: indicator chips and the MACD strip */
+.daily-macd {
+  height: 90px;
+  border-top: 1px dashed var(--rule);
+}
+.daily-ind {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.2rem 0;
+}
+.ind-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+}
+.ind-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--c);
+}
+.ind-chip.on {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--c);
+}
+.ind-chip.on .ind-dot {
+  background: var(--c);
+}
+.ind-wait {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.daily-ind-about {
+  text-align: center;
+  max-width: 34rem;
+  margin: 0.45rem auto 0;
+}
+.daily-call-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.2rem 0 0.4rem;
+  font-size: 0.92rem;
+}
+.daily-call-list li {
+  margin: 0.15rem 0;
+}
+.daily-tally {
+  margin: 0 0 0.5rem;
+}
+@media (max-width: 560px) {
+  .daily-macd {
+    height: 70px;
+  }
+  .ind-chip {
+    font-size: 0.78rem;
+    padding: 0.1rem 0.5rem;
+  }
+}
+.daily-macd {
+  position: relative;
+}
+.macd-wait {
+  position: absolute;
+  inset: 0 64px 0 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.82rem;
+  font-style: italic;
+  color: var(--ink-3);
+  z-index: 2;
+  pointer-events: none;
+}
