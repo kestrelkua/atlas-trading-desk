@@ -14,7 +14,8 @@ import { SKILLS, scoreRound } from './skills';
 import { TUTORIAL_CHART, TUTORIAL_NEWS_BAR, Tutorial, tutorialResult } from './tutorial';
 import { WarRoom } from './war';
 import { DailyView, dailyLabel, dailyPlays, dailyResult, loadDailyGame } from './daily';
-import { ChartRoomView } from './chartroom';
+import { ChartRoomView, loadMarket } from './chartroom';
+import { pathSteps } from './path';
 import { clearWelcome, esc, getWelcome, homeView, noteToShow, periodOf, setWelcome, startPulse, wireHome, type HomeContext } from './home';
 import { passportView, takeNewStamp } from './passport';
 import { loadWarProfile, resetWarProfile } from './warlearn';
@@ -925,10 +926,62 @@ function startTutorial() {
 /** The Simulator loads its first round only when you first open it, so Home stays calm. */
 let simStarted = false;
 
+// ---------- Navigation: four sections, two of them holding two rooms ----------
+
+const GROUPS: Record<string, { view: string; name: string }[]> = {
+  market: [
+    { view: 'room', name: 'Chart Room' },
+    { view: 'daily', name: 'Game of the Day' },
+  ],
+  practice: [
+    { view: 'sim', name: 'Simulator' },
+    { view: 'war', name: 'War Room' },
+  ],
+  learn: [{ view: 'lessons', name: 'Lessons & Progress' }],
+};
+const LAST_ROOM_KEY = 'atlas.nav.last';
+const groupOf = (view: string) => Object.keys(GROUPS).find((g) => GROUPS[g].some((r) => r.view === view)) ?? null;
+
+/** The room a section opens on: the one you were last in, or its first. */
+function roomFor(group: string) {
+  let last: Record<string, string> = {};
+  try {
+    last = JSON.parse(localStorage.getItem(LAST_ROOM_KEY) ?? '{}');
+  } catch {}
+  return GROUPS[group].some((r) => r.view === last[group]) ? last[group] : GROUPS[group][0].view;
+}
+
+function rememberRoom(view: string) {
+  const g = groupOf(view);
+  if (!g) return;
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_ROOM_KEY) ?? '{}');
+    last[g] = view;
+    localStorage.setItem(LAST_ROOM_KEY, JSON.stringify(last));
+  } catch {}
+}
+
+function renderNav(view: string) {
+  const g = groupOf(view);
+  document.querySelectorAll<HTMLElement>('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.group === g));
+  const sub = document.querySelector<HTMLElement>('.subtabs')!;
+  const rooms = g ? GROUPS[g] : [];
+  sub.hidden = rooms.length < 2;
+  sub.innerHTML = rooms.map((r) => `<button data-view="${r.view}" class="${r.view === view ? 'active' : ''}">${esc(r.name)}${r.view === 'daily' ? '<i class="tab-dot" hidden></i>' : ''}</button>`).join('');
+  updateDailyDot();
+}
+
+/** A small dot on Market (and on its Game of the Day room) while today's game is unplayed. */
+function updateDailyDot() {
+  const waiting = !!dailyDate && !dailyResult(dailyDate)?.done;
+  document.querySelectorAll<HTMLElement>('.tab-dot').forEach((d) => (d.hidden = !waiting));
+}
+
 function showView(view: string) {
   if (view !== 'sim' && tutorial.active && !tutorial.free) return;
   document.body.dataset.view = view;
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.view === view));
+  rememberRoom(view);
+  renderNav(view);
   for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons']) $(`#view-${v}`).hidden = v !== view;
   if (view !== 'sim' && state.phase === 'playing') togglePlay();
   if (view !== 'sim') saveSim();
@@ -981,6 +1034,7 @@ const startOfWeek = (now: Date) => new Date(now.getFullYear(), now.getMonth(), n
 let weather: string | null | undefined;
 let pulse: HomeContext['pulse'] = null;
 let dailyDoor: HomeContext['daily'] = null;
+let dailyDate = '';
 /** Worked out once per visit: announcing a stamp marks it seen, so a redraw must not ask again. */
 let homeLine: string | null = null;
 async function loadWeather() {
@@ -989,7 +1043,11 @@ async function loadWeather() {
   try {
     // Prefer the daily game's file: it is refreshed after every close.
     const game = await loadDailyGame();
-    if (game) dailyDoor = { label: dailyLabel(game.date), played: !!dailyResult(game.date)?.done };
+    if (game) {
+      dailyDoor = { label: dailyLabel(game.date), played: !!dailyResult(game.date)?.done };
+      dailyDate = game.date;
+      updateDailyDot();
+    }
     let lastT: number;
     let c: number[];
     let series: { name: string; closes: number[] }[];
@@ -1030,6 +1088,55 @@ async function loadWeather() {
   }
 }
 
+/** The next step of the first path for Home's suggestion, or null once all three are done. */
+function nextPathStep(tutorialDone: boolean): HomeContext['path'] {
+  const steps = pathSteps(tutorialDone);
+  const k = steps.findIndex((s) => !s.done);
+  return k < 0 ? null : { n: k + 1, of: steps.length, title: steps[k].title, sub: steps[k].sub, go: steps[k].go, guide: steps[k].guide };
+}
+
+// ---------- The welcome tour: everyone sees it once after this update ----------
+
+const TOUR_KEY = 'atlas.tour.v1';
+let touring = false;
+
+async function startTour() {
+  if (touring) return;
+  touring = true;
+  try {
+    localStorage.setItem(TOUR_KEY, 'seen');
+  } catch {}
+  try {
+    const [{ runTour }, game, market] = await Promise.all([import('./tour'), loadDailyGame(), loadMarket()]);
+    runTour({
+      game,
+      market,
+      tutorialDone: state.profile.tutorialDone,
+      setLevel: (l) => room.useLevel(l),
+      go: (view, guide) => {
+        if (guide) room.openGuide();
+        showView(view);
+      },
+      onClose: () => {
+        touring = false;
+        if (document.body.dataset.view === 'home') renderHome();
+      },
+    });
+  } catch (e) {
+    // No 3D on this device: the tour is a nice-to-have, so just carry on.
+    console.warn(e);
+    touring = false;
+  }
+}
+
+function tourSeen() {
+  try {
+    return localStorage.getItem(TOUR_KEY) === 'seen';
+  } catch {
+    return true;
+  }
+}
+
 function renderHome() {
   const p = state.profile;
   const now = new Date();
@@ -1051,6 +1158,7 @@ function renderHome() {
       weather: weather ?? null,
       pulse,
       daily: dailyDoor,
+      path: nextPathStep(p.tutorialDone),
     },
     now,
   );
@@ -1104,8 +1212,11 @@ document.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   if (!target.closest('.cal-wrap') && !$('#cal-panel').hidden && !tutorial.active) toggleCalendar(false);
   const el = target.closest<HTMLElement>('[data-act]');
-  const nav = target.closest<HTMLElement>('.tabs button, [data-go], button.brand');
+  const nav = target.closest<HTMLElement>('.tabs button, .subtabs button, [data-go], button.brand');
   if (nav) {
+    if (nav.dataset.group) return showView(roomFor(nav.dataset.group));
+    // The last step of the welcome path opens the Chart Room on its guide.
+    if (nav.dataset.guide !== undefined) room.openGuide();
     // A Home suggestion can ask for a particular Simulator mode (the quick five-minute round).
     const want = nav.dataset.simMode as Mode | undefined;
     if (want && !simResumeInfo()) {
@@ -1115,6 +1226,7 @@ document.addEventListener('click', (e) => {
     }
     return showView(nav.dataset.view ?? nav.dataset.go ?? 'home');
   }
+  if (target.closest('[data-tour]')) return void startTour();
   if (target.closest('[data-war-new]')) return war.newFromDebrief();
   const deskBtn = target.closest<HTMLElement>('[data-desk]');
   if (deskBtn) {
@@ -1272,6 +1384,7 @@ document.addEventListener('keydown', (e) => {
 
 renderLevelBadge();
 showView('home');
+if (!tourSeen()) void startTour();
 
 // Handy for poking at the game from the browser console during development.
 if (import.meta.env.DEV) Object.assign(window, { atlas: { state, chart } });

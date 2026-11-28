@@ -35,11 +35,9 @@
         <span class="sub">Trading Desk</span>
       </button>
       <nav class="tabs" role="tablist">
-        <button data-view="sim" class="active" role="tab">Simulator</button>
-        <button data-view="war" role="tab">War Room</button>
-        <button data-view="room" role="tab">Chart Room</button>
-        <button data-view="daily" role="tab">Game of the Day</button>
-        <button data-view="lessons" role="tab">Lessons &amp; Progress</button>
+        <button data-group="market" role="tab">Market<i class="tab-dot" hidden title="Today’s Game of the Day is waiting"></i></button>
+        <button data-group="practice" role="tab">Practice</button>
+        <button data-group="learn" role="tab">Learn</button>
       </nav>
       <div class="top-right">
         <span id="level-badge" class="level-badge"></span>
@@ -47,6 +45,7 @@
         <button id="theme-toggle" class="icon-btn" title="Toggle night chart" aria-label="Toggle theme">◐</button>
       </div>
     </header>
+    <nav class="subtabs" aria-label="Rooms" hidden></nav>
 
     <main id="view-home" class="home"></main>
 

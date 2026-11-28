@@ -16,6 +16,7 @@
  */
 import * as THREE from 'three';
 import type { Level, MarketData } from './chartroom';
+import { GUIDE_DONE_KEY } from './path';
 
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const isDark = () => document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -74,7 +75,7 @@ const pairKey = (i: number, j: number) => (i < j ? `${i}-${j}` : `${j}-${i}`);
  * A 3D layout where distance follows correlation. Each week starts from the previous
  * week's shape, so the fold changes smoothly instead of flipping around.
  */
-function foldAll(m: MarketData): THREE.Vector3[][] {
+export function foldAll(m: MarketData): THREE.Vector3[][] {
   const n = m.protein.nodes.length;
   const ns = m.protein.nodes.filter((k) => m.sectorKeys.includes(k)).length;
   let P: THREE.Vector3[] = [];
@@ -769,7 +770,7 @@ export class Protein {
         <div class="pr-g-nav">
           <span class="pr-g-dots">${this.steps.map((_, n) => `<button data-pr="guide-go" data-step="${n}" class="${n === k ? 'on' : ''}" aria-label="Step ${n + 1}"></button>`).join('')}</span>
           ${k > 0 ? '<button class="btn ghost small" data-pr="guide-back">Back</button>' : ''}
-          <button class="btn small primary" data-pr="${k === this.steps.length - 1 ? 'guide-close' : 'guide-next'}">${k === this.steps.length - 1 ? 'Got it' : 'Next'}</button>
+          <button class="btn small primary" data-pr="${k === this.steps.length - 1 ? 'guide-done' : 'guide-next'}">${k === this.steps.length - 1 ? 'Got it' : 'Next'}</button>
         </div>`;
     this.goStep(k);
   }
@@ -786,7 +787,18 @@ export class Protein {
     }
   }
 
-  private closeGuide(rerender = true) {
+  /** Opens the guide at its first step (the welcome path's last step lands here). */
+  openGuide() {
+    this.step = 0;
+    this.renderGuide(true);
+    this.host.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  private closeGuide(rerender = true, finished = false) {
+    if (finished)
+      try {
+        localStorage.setItem(GUIDE_DONE_KEY, '1');
+      } catch {}
     this.step = -1;
     this.spot = null;
     this.setMode('quaternary');
@@ -866,6 +878,7 @@ export class Protein {
       if (act === 'close') this.select(-1);
       else if (act === 'guide-open') this.renderGuide(true);
       else if (act === 'guide-close') this.closeGuide();
+      else if (act === 'guide-done') this.closeGuide(true, true);
       else if (act === 'guide-next') {
         this.step++;
         this.renderGuide(true);
