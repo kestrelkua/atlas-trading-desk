@@ -148,6 +148,16 @@ const days = raw.SPY?.map((b) => b.d);
 if (!days?.length) throw new Error('No S&P 500 data; nothing written.');
 const date = days.at(-1);
 
+// One edition per trading day. On weekends and holidays the last edition stands, so the
+// nightly job doesn't commit and redeploy a file that differs only in its headlines.
+try {
+  const prev = JSON.parse(await readFile(`${OUT}/latest.json`, 'utf8'));
+  if (prev.date === date && !process.argv.includes('--force')) {
+    console.log(`${date}: already built; nothing new to write.`);
+    process.exit(0);
+  }
+} catch {}
+
 /**
  * Closes and volumes on the market's days. Bitcoin trades at weekends and futures
  * keep their own holidays, so each series takes its last close on or before each day.
