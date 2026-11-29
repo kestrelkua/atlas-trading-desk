@@ -66,12 +66,17 @@ const CHART_BARS = 40;
 const STEP_X = 0.7;
 const GLOBE_R = 120;
 
+/** How a beat's headline arrives: each scale gets its own entrance. */
+type Entrance = 'rise' | 'left' | 'zoom' | 'right' | 'drop';
+
 interface Beat {
   pos: THREE.Vector3;
   look: THREE.Vector3;
-  eyebrow: string;
-  title: string;
-  body: string;
+  /** The punchline. Numbers written as {n} count up as they land. */
+  head: string;
+  /** What you need to know, in a line or two. */
+  sub: string;
+  entrance: Entrance;
 }
 
 /** Visibility of each layer (candle, chart, sector, market, world) at each beat. */
@@ -110,18 +115,10 @@ export function runTour(ctx: TourContext) {
   el.setAttribute('aria-label', 'Welcome tour');
   el.innerHTML = `
     <div class="tour-stage"></div>
+    <div class="tour-targets"></div>
+    <div class="tour-type" aria-live="polite"><h2 class="tour-h"></h2><p class="tour-sub"></p><p class="tour-result"></p></div>
     <button class="tour-skip" data-t="skip">Skip the tour ✕</button>
-    <section class="tour-card" aria-live="polite">
-      <p class="tour-eyebrow"></p>
-      <h2 class="tour-title"></h2>
-      <p class="tour-body"></p>
-      <div class="tour-act"></div>
-      <div class="tour-nav">
-        <span class="tour-dots"></span>
-        <button class="btn ghost small" data-t="back">Back</button>
-        <button class="btn small primary" data-t="next">Next →</button>
-      </div>
-    </section>
+    <nav class="tour-rail" aria-label="Tour progress"></nav>
     <section class="tour-end" hidden></section>`;
   document.body.appendChild(el);
   document.body.classList.add('touring');
@@ -199,6 +196,7 @@ export function runTour(ctx: TourContext) {
   nextCandle.visible = false;
   chart.add(nextCandle);
   const nextMove = (bars[K + 1][3] / bars[K][3] - 1) * 100;
+  const candleMid = (yOf(bars[K][1]) + yOf(bars[K][2])) / 2;
 
   // ---------- 3: the stock among its sector ----------
 
@@ -324,96 +322,191 @@ export function runTour(ctx: TourContext) {
   const narrow = () => stage.clientWidth < 640;
   const beats: Beat[] = [
     {
-      pos: v(0.9, 0.4, 4.6),
-      look: v(0, 0.1, 0),
-      eyebrow: 'one candle',
-      title: 'Every trade starts here',
-      body: game
-        ? 'One real trading day of one real stock: today’s Game of the Day, prices disguised. Where it opened, closed, and how far it swung. Which way did the next day go?'
-        : 'One trading day of one stock: where it opened, closed, and how far it swung. Which way does the next one go?',
+      pos: v(0.9, candleMid + 0.3, 4.8),
+      look: v(0.25, candleMid, 0),
+      head: 'One candle.',
+      sub: game
+        ? 'One real day of one real stock, prices disguised. Where it opened, where it closed, how far it swung. That’s all it is. Up or down tomorrow?'
+        : 'One day of one stock. Where it opened, where it closed, how far it swung. That’s all it is. Up or down tomorrow?',
+      entrance: 'rise',
     },
     {
       pos: v(-13, 1.5, 27),
       look: v(-14, 0, 0),
-      eyebrow: 'one chart',
-      title: 'Candles make a story',
-      body: 'Forty days of them make a chart. Reading one is a skill you can practise: the Simulator replays real history with the prices disguised, and grades your reasons, not just your results.',
+      head: 'Forty candles. One story.',
+      sub: 'A chart is just days in a row. Learn to read one in the Simulator: real history, prices hidden, your reasons graded.',
+      entrance: 'left',
     },
     {
       pos: v(S.x + 5, 11, 42),
       look: v(S.x + 2, 0, 0),
-      eyebrow: 'one stock among many',
-      title: 'Your stock is one dot',
-      body: `It’s one of ${memberCount} ${secName.toLowerCase()} stocks in the S&P 500. ${cohesion >= 0.6 ? 'They usually move as one' : 'They often go their own ways'}, which is what makes a breakaway worth noticing. The Game of the Day hands you one every evening.`,
+      head: 'Now it’s a dot.',
+      sub: `One of {${memberCount}} ${secName.toLowerCase()} stocks in the S&P 500. ${cohesion >= 0.6 ? 'They usually move as one, so the one that breaks away is the story.' : 'They often go their own ways, and working out why is the game.'} The Game of the Day hands you one every evening.`,
+      entrance: 'zoom',
     },
     {
       pos: centre.clone().add(v(12, 20, 140)),
       look: centre.clone(),
-      eyebrow: 'the whole market',
-      title: 'Sectors fold into one structure',
-      body: market
-        ? `Pull back and ${secName} is one of 11 sectors, folded by how they really moved together over the last ${market.corrDays} trading days, with bonds, the dollar, oil and fear docked on. The Chart Room rebuilds it every night.`
-        : 'Pull back and every sector folds into one structure by how they move together. The Chart Room rebuilds it every night.',
+      head: '{11} sectors. One structure.',
+      sub: market
+        ? `Folded by how they really moved over the last {${market.corrDays}} trading days. Close means together. Far means apart. The Chart Room rebuilds it every night.`
+        : 'Folded by how they move together. Close means together. Far means apart. The Chart Room rebuilds it every night.',
+      entrance: 'right',
     },
     {
       pos: centre.clone().add(v(70, 130, 380)),
       look: centre.clone(),
-      eyebrow: 'the world',
-      title: 'And the world pushes on all of it',
-      body: 'Wars, tariffs, shipping lanes, central banks. The dots are where money and trade actually concentrate. The War Room drops you into a crisis and asks where the money goes.',
+      head: 'Then the world hits it.',
+      sub: 'Wars. Tariffs. Shipping lanes. Rate decisions. The War Room drops you into a crisis and asks one thing: where does the money go?',
+      entrance: 'drop',
     },
-    { pos: centre.clone().add(v(70, 130, 380)), look: centre.clone(), eyebrow: 'the point', title: '', body: '' },
+    { pos: centre.clone().add(v(70, 130, 380)), look: centre.clone(), head: 'See the whole. Act on one.', sub: 'One skill, every scale.', entrance: 'zoom' },
   ];
 
   let beat = 0;
+  let reached = 0;
   const camPos = beats[0].pos.clone();
   const camLook = beats[0].look.clone();
   let ry = 0, rx = 0, vy = 0, shake = 0, time = 0, last = 0, raf = 0, nextAuto = 2, viewLift = 0;
   let drag: { x: number; y: number } | null = null;
   let level: Level | null = null;
+  let busy = false;
+  const timers: number[] = [];
+  const later = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
 
-  const act = $('.tour-act');
-  const button = (text: string, fn: () => void, cls = 'btn small') => {
+  // ---------- Kinetic type ----------
+
+  const typeEl = $('.tour-type');
+  /** Splits a line into words that animate in one after another; {n} becomes a counter. */
+  const kinetic = (text: string, from = 0) =>
+    text
+      .split(' ')
+      .map((w, i) => {
+        const n = w.match(/\{(\d+)\}/);
+        const inner = n ? w.replace(n[0], `<b class="tour-count" data-to="${n[1]}">0</b>`) : esc(w);
+        return `<span class="w" style="--i:${i + from}">${inner}</span>`;
+      })
+      .join(' ');
+  const countUp = (root: HTMLElement) =>
+    root.querySelectorAll<HTMLElement>('.tour-count').forEach((c) => {
+      const to = +c.dataset.to!;
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const k = Math.min(1, (now - t0) / 900);
+        c.textContent = String(Math.round(to * (1 - (1 - k) ** 3)));
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+
+  function typeIn(b: Beat) {
+    const words = b.head.split(' ').length;
+    $('.tour-h').innerHTML = kinetic(b.head);
+    $('.tour-sub').innerHTML = kinetic(b.sub, words + 2);
+    $('.tour-result').innerHTML = '';
+    typeEl.className = `tour-type in ${b.entrance}`;
+    countUp(typeEl);
+  }
+
+  // ---------- Tap targets in the scene ----------
+
+  interface Target {
+    el: HTMLButtonElement;
+    at: () => THREE.Vector3;
+  }
+  let targets: Target[] = [];
+  const targetsEl = $('.tour-targets');
+  /** A pulsing ring on something in the scene; tapping it is how the tour moves on. */
+  function target(label: string, at: () => THREE.Vector3, fire: () => void, cls = '', delay = 900) {
     const b = document.createElement('button');
-    b.className = cls;
-    b.textContent = text;
-    b.onclick = fn;
-    act.appendChild(b);
+    b.className = `tour-target ${cls}`;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = `<span class="ring"></span><span class="lbl">${esc(label)}</span>`;
+    b.style.animationDelay = `${delay}ms`;
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (busy) return;
+      fire();
+    };
+    targetsEl.appendChild(b);
+    targets.push({ el: b, at });
+  }
+  const clearTargets = () => {
+    targets.forEach((t) => t.el.remove());
+    targets = [];
   };
+  const world = (p: THREE.Vector3) => () => root.localToWorld(p.clone());
 
+  function renderRail() {
+    $('.tour-rail').innerHTML = beats
+      .map((_, i) => `<button class="${i === beat ? 'on' : i <= reached ? 'past' : ''}" ${i <= reached && i !== beat ? `data-beat="${i}"` : 'disabled'} aria-label="Part ${i + 1}"></button>`)
+      .join('');
+  }
+
+  /** Moves to a beat: the old words fly out, the camera travels, the new words land. */
   function setBeat(b: number) {
-    beat = Math.max(0, Math.min(BEAT_COUNT - 1, b));
-    const B = beats[beat];
-    el.querySelector('.tour-dots')!.innerHTML = beats.map((_, i) => `<i class="${i === beat ? 'on' : i < beat ? 'past' : ''}"></i>`).join('');
-    $('.tour-card').hidden = beat === BEAT_COUNT - 1;
-    $('.tour-end').hidden = beat !== BEAT_COUNT - 1;
-    if (beat === BEAT_COUNT - 1) return renderEnd();
-    $('.tour-eyebrow').textContent = `${beat + 1} of ${BEAT_COUNT} · ${B.eyebrow}`;
-    $('.tour-title').textContent = B.title;
-    $('.tour-body').textContent = B.body;
-    $<HTMLButtonElement>('[data-t="back"]').style.visibility = beat ? 'visible' : 'hidden';
-    act.innerHTML = '';
+    b = Math.max(0, Math.min(BEAT_COUNT - 1, b));
+    timers.splice(0).forEach(clearTimeout);
+    busy = false;
+    beat = b;
+    reached = Math.max(reached, b);
+    clearTargets();
+    renderRail();
+    typeEl.className = `${typeEl.className.replace(/\bin\b/, '')} out`;
+    const end = beat === BEAT_COUNT - 1;
+    $('.tour-end').hidden = true;
+    later(380, () => {
+      if (end) {
+        typeEl.className = 'tour-type';
+        typeEl.querySelectorAll('p, h2').forEach((n) => (n.innerHTML = ''));
+        return renderEnd();
+      }
+      typeIn(beats[beat]);
+      arm();
+    });
+  }
+
+  /** What there is to tap at each beat. */
+  function arm() {
     if (beat === 0) {
       nextCandle.visible = false;
+      // The two calls float just right of the candle, one above its middle and one below.
+      const dx = narrow() ? 0.8 : 1.25;
+      const top = v(dx, candleMid + 0.75), bottom = v(dx, candleMid - 0.75);
       const call = (up: boolean) => {
+        clearTargets();
         nextCandle.visible = true;
         const went = nextMove >= 0;
-        act.innerHTML = `<p class="tour-result ${up === went ? 'right' : 'wrong'}">${up === went ? 'Right' : 'Not this time'}: it closed ${went ? 'up' : 'down'} ${Math.abs(nextMove).toFixed(1)}% the next day. That call, at every scale, is what Atlas trains.</p>`;
+        $('.tour-result').innerHTML = `<span class="${up === went ? 'right' : 'wrong'}">${kinetic(`${up === went ? 'Right.' : 'Nope.'} ${went ? 'Up' : 'Down'} ${Math.abs(nextMove).toFixed(1)}% the next day.`)}</span><em>${kinetic('That call, at every scale, is the whole game.', 8)}</em>`;
+        later(1400, () => target('Tap the candle to zoom out', world(v(0, candleMid)), () => setBeat(1), '', 0));
       };
-      button('▲ Up', () => call(true), 'btn small up');
-      button('▼ Down', () => call(false), 'btn small down');
+      target('▲ Up', world(top), () => call(true), 'call up', 1100);
+      target('▼ Down', world(bottom), () => call(false), 'call down', 1250);
     }
-    if (beat === 2) button('Find my stock', () => (meMat.size = 3));
-    if (beat === 3 && market)
-      button('Send a pulse', () => {
+    if (beat === 1) target('Tap the chart to shrink it', world(v(-CHART_BARS * STEP_X * 0.35, 0)), () => setBeat(2));
+    if (beat === 2)
+      target('Tap your stock', world(v(0, 0)), () => {
+        busy = true;
+        clearTargets();
+        meMat.size = 3.2;
+        later(900, () => setBeat(3));
+      });
+    if (beat === 3)
+      target(`Tap ${secName}`, () => sectorShape.getWorldPosition(new THREE.Vector3()), () => {
+        busy = true;
+        clearTargets();
         const si = nodeKeys.indexOf(etf);
         const mine = bonds.filter(([i, j]) => i === si || j === si);
         for (const [i, j, c] of mine.length ? mine : bonds.slice(0, 4)) pulse(new THREE.LineCurve3(nodePos[i], nodePos[j]), c >= 0 ? C.together : C.opposite, 1.2, 2.2);
+        later(1700, () => setBeat(4));
       });
     if (beat === 4)
-      button('Shake the world', () => {
+      target('Tap the world to shake it', world(cities[10]), () => {
+        busy = true;
+        clearTargets();
         shake = 1;
-        for (let k = 0; k < 7; k++) setTimeout(() => pulse(arc(), C.opposite, 1.8, 6), k * 160);
+        for (let k = 0; k < 8; k++) later(k * 140, () => pulse(arc(), C.opposite, 1.8, 6));
+        later(2300, () => setBeat(5));
       });
   }
 
@@ -426,24 +519,27 @@ export function runTour(ctx: TourContext) {
       ['intermediate', 'A little'],
       ['advanced', 'A lot'],
     ];
-    $('.tour-end').innerHTML = `
-      <p class="tour-eyebrow">${BEAT_COUNT} of ${BEAT_COUNT} · the point</p>
-      <h2 class="tour-title">See the whole, act on one</h2>
-      <p class="tour-body">Atlas trains one skill at every scale: read what’s in front of you, then see what it’s connected to.</p>
-      <p class="tour-q">How much have you traded?</p>
-      <div class="seg tour-levels">${levels.map(([k, n]) => `<button data-level="${k}" class="${k === level ? 'active' : ''}">${n}</button>`).join('')}</div>
-      <p class="tour-q">Three small steps to start${level ? '' : ' (pick a level and we’ll point you to one)'}:</p>
+    const end = $('.tour-end');
+    const fresh = end.hidden;
+    end.hidden = false;
+    end.className = `tour-end${fresh ? ' enter' : ''}`;
+    end.innerHTML = `
+      <h2 class="tour-h">${kinetic('See the whole. Act on one.')}</h2>
+      <p class="tour-sub">${kinetic('One skill, every scale: read what’s in front of you, then see what it’s connected to.', 6)}</p>
+      <p class="tour-q" style="--d:1">How much have you traded?</p>
+      <div class="seg tour-levels" style="--d:2">${levels.map(([k, n]) => `<button data-level="${k}" class="${k === level ? 'active' : ''}">${n}</button>`).join('')}</div>
       <ol class="tour-steps">${steps
         .map(
-          (s, i) => `<li class="${s.done ? 'done' : ''} ${s === pick && level ? 'pick' : ''}">
+          (s, i) => `<li class="${s.done ? 'done' : ''} ${s === pick && level ? 'pick' : ''}" style="--d:${i + 3}">
             <button data-step="${i}"><span class="n">${s.done ? '✓' : i + 1}</span><span><b>${esc(s.title)}</b><i>${esc(s.sub)}</i></span><span class="go">${s.done ? 'Done' : 'Start →'}</span></button>
           </li>`,
         )
         .join('')}</ol>
-      <div class="tour-nav"><button class="btn ghost small" data-t="back">Back</button><button class="link-btn" data-t="explore">Explore on my own</button></div>`;
+      <p class="tour-explore" style="--d:6"><button class="link-btn" data-t="explore">Explore on my own</button></p>`;
   }
 
   function close() {
+    timers.splice(0).forEach(clearTimeout);
     cancelAnimationFrame(raf);
     removeEventListener('keydown', onKey);
     removeEventListener('resize', resize);
@@ -462,9 +558,9 @@ export function runTour(ctx: TourContext) {
   el.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     const a = t.closest<HTMLElement>('[data-t]')?.dataset.t;
-    if (a === 'next') setBeat(beat + 1);
-    else if (a === 'back') setBeat(beat - 1);
-    else if (a === 'skip' || a === 'explore') close();
+    if (a === 'skip' || a === 'explore') close();
+    const back = t.closest<HTMLElement>('[data-beat]');
+    if (back) setBeat(+back.dataset.beat!);
     const lv = t.closest<HTMLElement>('[data-level]')?.dataset.level as Level | undefined;
     if (lv) {
       level = lv;
@@ -480,22 +576,11 @@ export function runTour(ctx: TourContext) {
   });
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') close();
+    // Keyboard fallback for the taps: Enter or Space on a ring works too, arrows move along.
     else if (e.key === 'ArrowRight') setBeat(beat + 1);
     else if (e.key === 'ArrowLeft') setBeat(beat - 1);
   };
   addEventListener('keydown', onKey);
-  let wheelLock = 0;
-  stage.addEventListener(
-    'wheel',
-    (e) => {
-      if (Math.abs(e.deltaY) < 10) return;
-      e.preventDefault();
-      if (performance.now() < wheelLock) return;
-      wheelLock = performance.now() + 750;
-      setBeat(beat + (e.deltaY > 0 ? 1 : -1));
-    },
-    { passive: false },
-  );
   renderer.domElement.addEventListener('pointerdown', (e) => {
     drag = { x: e.clientX, y: e.clientY };
     renderer.domElement.setPointerCapture(e.pointerId);
@@ -561,12 +646,11 @@ export function runTour(ctx: TourContext) {
     }
     root.rotation.set(rx, ry, 0);
 
-    // On a phone the card covers the bottom of the screen, so the view centers in the space above it.
-    const card = el.querySelector<HTMLElement>('.tour-card')!;
-    const lift = narrow() && !card.hidden ? card.offsetHeight : 0;
+    // The words sit at the top, so the scene centers in the space below them.
+    const lift = beat < BEAT_COUNT - 1 ? (narrow() ? typeEl.offsetHeight + 40 : typeEl.offsetHeight * 0.6) : 0;
     viewLift += (lift - viewLift) * k;
     const vw = stage.clientWidth, vh = stage.clientHeight;
-    if (viewLift > 1) camera.setViewOffset(vw, vh + viewLift, 0, viewLift, vw, vh);
+    if (viewLift > 1) camera.setViewOffset(vw, vh + viewLift, 0, 0, vw, vh);
     else camera.clearViewOffset();
 
     for (let n = pulses.length - 1; n >= 0; n--) {
@@ -583,6 +667,15 @@ export function runTour(ctx: TourContext) {
 
     renderer.render(scene, camera);
     const w = stage.clientWidth, h = stage.clientHeight;
+    for (const t of targets) {
+      const p = t.at().project(camera);
+      const off = p.z > 1 || Math.abs(p.x) > 1.05 || Math.abs(p.y) > 1.05;
+      t.el.style.visibility = off ? 'hidden' : '';
+      // Kept fully on screen, ring and label, even when the thing itself sits near an edge.
+      const x = Math.min(w - 90, Math.max(44, ((p.x + 1) / 2) * w));
+      const y = Math.min(h - 70, Math.max(60, ((1 - p.y) / 2) * h));
+      t.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    }
     for (const l of labels) {
       const on = l.beat.includes(beat);
       l.el.style.opacity = on ? '1' : '0';
