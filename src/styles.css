@@ -5997,3 +5997,588 @@ body.touring {
     font-size: 0.62rem;
   }
 }
+
+/* ---------- Drills: $YOU session report ---------- */
+.dr-done:has(.ds) {
+  max-width: 760px;
+  text-align: left;
+}
+.dr-done:has(.ds) .dr-start {
+  justify-content: flex-start;
+}
+.ds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
+}
+.ds-tape {
+  overflow: hidden;
+  border-block: 1px solid var(--hair);
+  padding: 0.3rem 0;
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+.ds-tape-in {
+  display: flex;
+  gap: 2rem;
+  width: max-content;
+  font: 0.75rem var(--mono);
+  letter-spacing: 0.04em;
+}
+.ds-tk.up {
+  color: var(--up);
+}
+.ds-tk.down {
+  color: var(--down);
+}
+.ds-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.ds-score {
+  margin: 0.1rem 0 0.3rem;
+  font: 600 2.6rem/1 var(--mono);
+  color: var(--gold);
+}
+.ds-score small {
+  font-size: 1rem;
+  color: var(--ink-2);
+}
+.ds-lines {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  font: 0.78rem var(--mono);
+}
+.ds-lines div {
+  display: flex;
+  gap: 0.6rem;
+}
+.ds-lines dt {
+  min-width: 11rem;
+  color: var(--ink-3);
+}
+.ds-lines dd {
+  margin: 0;
+  color: var(--ink);
+}
+.ds-stamp {
+  --c: var(--gold);
+  display: grid;
+  justify-items: center;
+  padding: 0.35rem 0.9rem;
+  border: 2px solid var(--c);
+  border-radius: 6px;
+  color: var(--c);
+  font-family: var(--mono);
+  text-transform: uppercase;
+  transform: rotate(-7deg);
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent);
+}
+.ds-stamp b {
+  font-size: 1.25rem;
+  letter-spacing: 0.12em;
+}
+.ds-stamp span {
+  font-size: 0.72rem;
+}
+.ds-stamp.beat {
+  --c: var(--up);
+}
+.ds-stamp.miss {
+  --c: var(--down);
+}
+.ds-chart {
+  position: relative;
+  padding: 0.6rem 0.5rem 0.2rem;
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  background:
+    linear-gradient(var(--hair) 1px, transparent 1px) 0 0 / 100% 25%,
+    var(--card);
+  background-blend-mode: normal;
+}
+.ds-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.ds-corner {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 0 solid var(--gold);
+}
+.ds-corner.tl {
+  top: -1px;
+  left: -1px;
+  border-width: 2px 0 0 2px;
+}
+.ds-corner.tr {
+  top: -1px;
+  right: -1px;
+  border-width: 2px 2px 0 0;
+}
+.ds-corner.bl {
+  bottom: -1px;
+  left: -1px;
+  border-width: 0 0 2px 2px;
+}
+.ds-corner.br {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 2px 2px 0;
+}
+.ds-grid {
+  stroke: var(--hair);
+}
+.ds-ax {
+  font: 10px var(--mono);
+  fill: var(--ink-3);
+}
+.ds-bench {
+  stroke: var(--ink-3);
+  stroke-dasharray: 5 4;
+}
+.ds-bench-t,
+.ds-res-t,
+.ds-sig-t,
+.ds-eq-t {
+  font: 10px var(--mono);
+  fill: var(--ink-3);
+  letter-spacing: 0.04em;
+}
+.ds-res {
+  stroke: var(--gold);
+  stroke-dasharray: 2 4;
+}
+.ds-res-t {
+  fill: var(--gold);
+}
+.ds-sig {
+  fill: none;
+  stroke: var(--plum);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.ds-sig-t {
+  fill: var(--plum);
+}
+.ds-eq {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
+.ds-eq-t {
+  fill: var(--gold);
+}
+.ds-c {
+  cursor: pointer;
+  outline: none;
+}
+.ds-c line {
+  stroke: var(--c);
+  stroke-width: 1.2;
+  opacity: 0.55;
+}
+.ds-c .ds-body {
+  fill: var(--c);
+}
+.ds-c.up {
+  --c: var(--up);
+}
+.ds-c.down {
+  --c: var(--down);
+}
+.ds-c.half {
+  --c: var(--gold);
+}
+.ds-hit {
+  fill: transparent;
+}
+.ds-c:hover .ds-hit,
+.ds-c:focus-visible .ds-hit,
+.ds-c.on .ds-hit {
+  fill: color-mix(in srgb, var(--c) 9%, transparent);
+}
+.ds-cross {
+  stroke: var(--ink-3);
+  stroke-dasharray: 1 3;
+  opacity: 0;
+}
+.ds.crossing .ds-cross {
+  opacity: 1;
+}
+.ds-last line {
+  stroke: var(--gold);
+  stroke-dasharray: 1 2;
+  opacity: 0.6;
+}
+.ds-last rect {
+  fill: var(--gold);
+}
+.ds-last text {
+  font: 600 11px var(--mono);
+  fill: var(--card);
+}
+.ds-tip {
+  min-height: 2.6em;
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+.ds-tip b {
+  color: var(--ink);
+}
+.ds-tip .up,
+.ds-tile b.up {
+  color: var(--up);
+}
+.ds-tip .down,
+.ds-tile b.down {
+  color: var(--down);
+}
+.ds-tip .half {
+  color: var(--gold);
+}
+.ds-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.ds-tile {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--hair);
+  border-left: 2px solid var(--gold);
+  border-radius: 0;
+  background: var(--card);
+}
+.ds-tile b {
+  font: 600 1.2rem var(--mono);
+}
+.ds-tile small {
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+.ds-note {
+  margin: 0.4rem 0 0;
+}
+.ds.breakout .ds-res {
+  stroke: var(--up);
+}
+.ds.breakout .ds-res-t {
+  fill: var(--up);
+}
+.ds.breakout .ds-tiles .ds-tile:first-child {
+  border-left-color: var(--up);
+}
+@media (max-width: 600px) {
+  .ds-ax,
+  .ds-bench-t,
+  .ds-res-t,
+  .ds-sig-t,
+  .ds-eq-t {
+    font-size: 17px;
+  }
+  .ds-last text {
+    font-size: 15px;
+  }
+  .ds-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ds-head {
+    align-items: flex-start;
+  }
+  .ds-lines dt {
+    min-width: 8.5rem;
+  }
+  .ds-score {
+    font-size: 2.1rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ds-tape-in {
+    animation: dsTape 40s linear infinite;
+  }
+  .ds-c {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: dsPrint 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+    animation-delay: calc(var(--i) * 110ms + 250ms);
+  }
+  .ds-bench,
+  .ds-grid {
+    stroke-dashoffset: 0;
+    animation: dsFade 0.6s both;
+  }
+  .ds-eq,
+  .ds-sig {
+    stroke-dasharray: 1;
+    animation: dsDraw calc(var(--n) * 110ms + 300ms) 0.25s linear both;
+  }
+  .ds-sig {
+    stroke-dasharray: 1;
+  }
+  .ds-last,
+  .ds-eq-t,
+  .ds-sig-t {
+    animation: dsFade 0.5s both;
+    animation-delay: calc(var(--n) * 110ms + 400ms);
+  }
+  .ds-stamp {
+    animation: dsStamp 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+    animation-delay: calc(var(--n) * 110ms + 450ms);
+  }
+  .ds-tile {
+    animation: drRise 0.4s ease-out both;
+    animation-delay: calc(var(--n) * 110ms + 300ms);
+  }
+  .ds-tile:nth-child(2) {
+    animation-delay: calc(var(--n) * 110ms + 380ms);
+  }
+  .ds-tile:nth-child(3) {
+    animation-delay: calc(var(--n) * 110ms + 460ms);
+  }
+  .ds-tile:nth-child(4) {
+    animation-delay: calc(var(--n) * 110ms + 540ms);
+  }
+  .ds.breakout .ds-res {
+    animation: dsBreak 0.9s ease-out 2;
+  }
+  .ds.breakout .ds-chart {
+    animation: dsFlash 1s ease-out;
+  }
+}
+@keyframes dsTape {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes dsPrint {
+  from {
+    opacity: 0;
+    transform: scaleY(0.1);
+  }
+}
+@keyframes dsDraw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes dsFade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dsStamp {
+  from {
+    opacity: 0;
+    transform: rotate(-7deg) scale(2.6);
+  }
+}
+@keyframes dsBreak {
+  50% {
+    stroke-width: 3;
+  }
+}
+@keyframes dsFlash {
+  20% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 45%, transparent);
+  }
+}
+
+/* ---------- Drills home: order book ---------- */
+.ob {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 0.9rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+.ob-row {
+  display: grid;
+  grid-template-columns: 9.5rem 1fr 3rem;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.25rem 0.5rem;
+}
+.ob-headrow {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--hair);
+}
+.ob-l {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  color: var(--ink);
+}
+.ob-l small {
+  color: var(--ink-3);
+  font-size: 0.68rem;
+  text-align: right;
+}
+.ob-d {
+  position: relative;
+  height: 14px;
+  background: repeating-linear-gradient(90deg, var(--hair) 0 1px, transparent 1px 10%);
+}
+.ob-d i {
+  position: absolute;
+  inset: 1px auto 1px 0;
+  width: var(--w);
+  min-width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--up) calc(30% + var(--i) * 6%), transparent);
+}
+.ob-n {
+  text-align: right;
+  color: var(--ink);
+}
+.ob-row.learned .ob-d i {
+  background: var(--gold);
+}
+.ob-row.learned .ob-l {
+  color: var(--gold);
+}
+.ob-row.due {
+  margin-top: 0.3rem;
+  border-block: 1px dashed var(--gold);
+  background: color-mix(in srgb, var(--gold) 7%, transparent);
+}
+.ob-row.due .ob-d i {
+  background: var(--gold);
+}
+.ob-row.due .ob-n {
+  color: var(--gold);
+  font-weight: 600;
+}
+.ob-row.new .ob-d i {
+  background: var(--ink-3);
+  opacity: 0.35;
+}
+.ob-row.new {
+  color: var(--ink-2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ob-d i {
+    animation: obFill 0.7s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation-delay: calc(var(--i) * 60ms);
+  }
+  .ob-row.due .ob-n {
+    animation: obPulse 2.4s ease-in-out infinite;
+  }
+}
+@keyframes obFill {
+  from {
+    width: 0;
+  }
+}
+@keyframes obPulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (max-width: 600px) {
+  .ob-row {
+    grid-template-columns: 7.4rem 1fr 2.4rem;
+  }
+  .ob-l small {
+    display: none;
+  }
+}
+
+/* ---------- Drills home: pattern heatmap ---------- */
+.hm {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-auto-rows: 74px;
+
+  gap: 4px;
+  margin-bottom: 0.6rem;
+}
+.hm-t {
+  --h: var(--gold);
+  grid-column: span var(--s);
+  position: relative;
+  display: grid;
+  align-content: space-between;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--h) 55%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--h) calc(14% + var(--k) * 40%), var(--card));
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.hm-t.hot {
+  --h: var(--up);
+}
+.hm-t.cold {
+  --h: var(--down);
+}
+.hm-t.thin {
+  --h: var(--ink-3);
+  background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--ink-3) 10%, transparent) 6px 7px), var(--card);
+  border-style: dashed;
+}
+.hm-t:hover {
+  transform: translateY(-2px);
+  border-color: var(--h);
+}
+.hm-t::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border: 0 solid var(--h);
+  border-width: 1.5px 1.5px 0 0;
+}
+.hm-name {
+  font-family: 'Alegreya Sans SC', sans-serif;
+  font-size: 0.95rem;
+  letter-spacing: 0.03em;
+}
+.hm-pct {
+  font: 600 1.15rem var(--mono);
+}
+.hm-sub {
+  font: 0.66rem var(--mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hm-t {
+    animation: drRise 0.4s ease-out both;
+    animation-delay: calc(var(--i) * 45ms);
+  }
+}
+@media (max-width: 600px) {
+  .hm {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: 68px;
+  }
+  .hm-t {
+    grid-column: span 2;
+  }
+  .hm-t:first-child {
+    grid-column: span 4;
+  }
+}

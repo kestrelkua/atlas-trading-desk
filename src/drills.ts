@@ -11,6 +11,7 @@ import { dailyMisses } from './daily';
 import { xpBlock, xpIcon } from './explain';
 import { loadIdeas } from './logbook';
 import { answer, classify, credit, type Bar, type Tag } from '../scripts/drill-read.mjs';
+import { heatmapHTML, orderBookHTML, sessionHTML, wireSession, type Row } from './drills-summary';
 import { LENSES, LongChart, SIGNAL_TEXT, type Lens, type LongCard, type LongDeck } from './drills-long';
 
 export type { Tag };
@@ -60,6 +61,8 @@ interface Store {
   long?: { at: number; lens: Lens; read: boolean; call: number | boolean; signal: boolean }[];
   /** Lenses whose worked examples you've been through. */
   seen?: Lens[];
+  /** Your best $YOU close so far, per kind of session. */
+  best?: { short?: number; long?: number };
 }
 
 const KEY = 'atlas.drills.v1';
@@ -204,8 +207,6 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const signed = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}%`;
 const VERDICT: Record<number, string> = { 1: 'Right', 0.5: 'Half credit', 0: 'Missed' };
 const verdictClass = (pts: number) => (pts === 1 ? 'ok' : pts > 0 ? 'half' : 'miss');
-/** "4½" for scores with half credit. */
-const score = (x: number) => `${Math.floor(x)}${x % 1 ? '½' : ''}`.replace(/^0½/, '½');
 /** Why a call got half credit: it came true on a ghost day after the exit. */
 const lateWhy = (said: Ans, late: number, move: number) =>
   `<span class="dr-late">Half credit: ${late} more day${late > 1 ? 's' : ''} and you’d have been right${said === 0 ? `, at ${signed(move)}` : `: ${move >= 0 ? 'up' : 'down'} ${Math.abs(move).toFixed(1)}%`}.</span>`;
@@ -215,6 +216,14 @@ function guessRate(cards: Card[]) {
   let pts = 0;
   for (const c of cards) for (const a of [1, 0, -1] as Ans[]) pts += credit(c.bars, c.show, c.ahead, a, undefined, c.after).pts;
   return Math.round((pts / (cards.length * 3)) * 100);
+}
+/** The same baseline for the long-term deck, with its own band. */
+function guessLong(d: LongDeck) {
+  const tests = d.cards.filter((c) => !c.learn);
+  if (!tests.length) return 33;
+  let pts = 0;
+  for (const c of tests) for (const a of [1, 0, -1] as Ans[]) pts += credit(c.b, d.show, c.a, a, (h) => longCut(d, h)).pts;
+  return Math.round((pts / (tests.length * 3)) * 100);
 }
 const word = (a: Ans | null) => (a === 1 ? 'up' : a === -1 ? 'down' : a === 0 ? 'sideways' : '');
 
@@ -259,6 +268,9 @@ function boxes(box: number) {
   return `<span class="dr-boxes" aria-label="Box ${Math.min(box + 1, 5)} of 5">${[0, 1, 2, 3, 4].map((i) => `<i class="${box >= LEARNED || i <= box ? 'on' : ''}"></i>`).join('')}</span>`;
 }
 
+/** How long each review box waits. */
+const BOX_SUB = ['back in 10 min', 'back in a day', 'back in 3 days', 'back in a week', 'back in 3 weeks'];
+
 const INTRO =
   'Two ways to practise reading real charts. Short term: 40 real days, five seconds, and you call where the next week or two went. Long term: about 180 days you can drag back through, one indicator at a time, and no clock. Every card is a real stock, disguised, and names itself after you answer. Cards you miss come back within minutes; cards you get right come back later and later until they’re learned. Your Game of the Day misses and wrong Logbook calls join the short-term deck on their own.';
 const GRADING =
@@ -266,12 +278,27 @@ const GRADING =
 const LONG_NOTE =
   'Each lens shows the chart through one tool only. The card stops at a real signal from that tool, so first you read the signal (tap the day it happened, or say what it means), then you call the move, ending at that move’s exit (±3% counts as sideways). Drag the chart back to find support, resistance and earlier swings. Three scores per lens: how often you read the signal right, how often your call was right, and how often the signal alone would have been right. Beating the signal is the goal. A call that comes true on one of the ghost days after the exit gets half credit.';
 
+/** Shows a finished session as $YOU, then remembers its close if it's a new high. */
+function sessionPage(root: HTMLElement, kind: 'short' | 'long', title: string, rows: Row[], guess: number, extra: string) {
+  const st = load();
+  const best = st.best?.[kind];
+  const s = { kind, title, rows, guess: guess / 100, best };
+  root.innerHTML = `<div class="dr-inner dr-done">${sessionHTML(s)}${extra}</div>`;
+  wireSession(root, s);
+  const close = rows.reduce((p, r) => p + 10 * (r.pts - guess / 100), 100);
+  if (best == null || close > best) {
+    st.best = { ...st.best, [kind]: Math.round(close * 10) / 10 };
+    save(st);
+  }
+}
+
 // ---------- The page ----------
 
 export class DrillsView {
   private all: Card[] = [];
   /** What answering at random would score on this deck, half credit included, in %. */
   private guess = 33;
+  private lguess = 33;
   private rates: Rates = new Map();
   private session: Card[] = [];
   private k = 0;
@@ -288,7 +315,7 @@ export class DrillsView {
   private lchart: LongChart | null = null;
   private lstep: 'read' | 'call' | 'done' = 'read';
   private lread = false;
-  private lresults: { c: LongCard; read: boolean; call: number }[] = [];
+  private lresults: { c: LongCard; read: boolean; call: number; said: Ans | null; move: number; sig: number }[] = [];
 
   constructor(private root: HTMLElement) {
     root.addEventListener('click', (e) => this.onClick(e));
@@ -305,6 +332,7 @@ export class DrillsView {
     this.rates = deck.rates;
     this.guess = guessRate(deck.cards);
     this.long = long;
+    if (long) this.lguess = guessLong(long);
     this.home();
   }
 
@@ -327,8 +355,10 @@ export class DrillsView {
     const now = Date.now();
     const due = this.all.filter((c) => dueOf(c, st, now)).length;
     const misses = this.all.filter((c) => c.src !== 'deck' && !st.cards[c.id]).length;
-    const learned = Object.values(st.cards).filter((p) => p.box >= LEARNED).length;
-    const rotating = Object.values(st.cards).filter((p) => p.box < LEARNED).length;
+    const learned = this.all.filter((c) => (st.cards[c.id]?.box ?? 0) >= LEARNED).length;
+    const mine = this.all.map((c) => st.cards[c.id]);
+    const inBox = [0, 1, 2, 3, 4].map((b) => mine.filter((p) => p && p.box === b).length);
+    const fresh = mine.filter((p) => !p).length;
     const next = Object.values(st.cards).filter((p) => p.box < LEARNED && p.due > now).map((p) => p.due).sort((a, b) => a - b)[0];
     const byTag = new Map<Tag, { n: number; ok: number }>();
     for (const l of st.log) {
@@ -346,11 +376,12 @@ export class DrillsView {
         ${xpBlock('drills', INTRO)}
       </header>
       <h3 class="dr-h dr-part">Short term <span class="dr-part-sub">five seconds a card</span></h3>
-      <div class="dr-stats">
-        <div class="dr-stat"><span class="dr-k">Due now</span><span class="dr-num">${due}</span><span class="dr-sub">${misses ? `${misses} from your misses` : next && !due ? `next ${until(next)}` : 'reviews waiting'}</span></div>
-        <div class="dr-stat"><span class="dr-k">In rotation</span><span class="dr-num">${rotating}</span><span class="dr-sub">cards coming back</span></div>
-        <div class="dr-stat"><span class="dr-k">Learned</span><span class="dr-num">${learned}</span><span class="dr-sub">of ${this.all.length} cards</span></div>
-      </div>
+      ${orderBookHTML([
+        { label: 'Learned', sub: 'filled', n: learned, kind: 'learned' },
+        ...[4, 3, 2, 1, 0].map((b) => ({ label: `Box ${b + 1}`, sub: BOX_SUB[b], n: inBox[b], kind: 'box' as const })),
+        { label: 'Due now', sub: misses ? `${misses} from your misses` : next && !due ? `next ${until(next)}` : 'at market', n: due, kind: 'due' },
+        { label: 'New', sub: `of ${this.all.length} cards`, n: fresh, kind: 'new' },
+      ])}
       <div class="dr-start">
         <button class="btn primary dr-go" data-dr="start">Start ${SESSION} cards</button>
         ${weak && weak.ok / weak.n < 0.5 ? `<button class="btn" data-dr="start" data-tag="${weak.t}">Drill ${TAGS[weak.t].plural}: your weakest</button>` : ''}
@@ -358,19 +389,11 @@ export class DrillsView {
       <section class="dr-sec">
         <h3 class="dr-h">How you read each pattern ${xpIcon('drills-grading', GRADING)}</h3>
         ${xpBlock('drills-grading', GRADING)}
-        <div class="dr-tags">${tags
-          .map((t) => {
-            const r = byTag.get(t);
-            const enough = r && r.n >= 5;
-            const pct = enough ? Math.round((r.ok / r.n) * 100) : null;
-            return `<button class="dr-tag${enough ? '' : ' thin'}" data-dr="start" data-tag="${t}" title="${esc(TAGS[t].about)} Tap to drill only ${TAGS[t].plural}.">
-              <span class="dr-tag-name">${TAGS[t].name}</span>
-              <span class="dr-tag-bar"><i style="width:${pct ?? 0}%"></i><b style="left:${this.guess}%"></b></span>
-              <span class="dr-tag-num">${pct != null ? `${pct}%` : r ? `${r.n}/5` : 'new'}</span>
-            </button>`;
-          })
-          .join('')}</div>
-        <p class="muted small">The tick on each bar marks ${this.guess}%, what guessing would score (half credit included). A pattern’s score shows after 5 answers.</p>
+        ${heatmapHTML(
+          tags.map((t) => ({ tag: t, name: TAGS[t].name, plural: TAGS[t].plural, about: TAGS[t].about, ...(byTag.get(t) ?? { n: 0, ok: 0 }) })),
+          this.guess / 100,
+        )}
+        <p class="muted small">Green beats guessing (${this.guess}%, half credit included), red trails it; bigger tiles are patterns you’ve answered more. A pattern’s score shows after 5 answers. Tap one to drill it.</p>
       </section>
       ${this.longHome(st)}
       <p class="muted small dr-foot">Real daily prices from Yahoo Finance, rebased to 100 so the price doesn’t give the stock away. Nothing here is investment advice.</p>
@@ -466,23 +489,24 @@ export class DrillsView {
   }
 
   private summary() {
-    const n = this.results.length;
     const right = this.results.reduce((s, r) => s + r.pts, 0);
     const missed = new Map<Tag, number>();
     for (const r of this.results) if (!r.pts) missed.set(r.c.tag, (missed.get(r.c.tag) ?? 0) + 1);
     const top = [...missed.entries()].sort((a, b) => b[1] - a[1]);
     this.session = [];
-    this.root.innerHTML = `<div class="dr-inner dr-done">
-      <p class="dr-k">Session done</p>
-      <p class="dr-score"><span>${score(right)}</span> of ${n}</p>
-      <p class="muted">${(g => (right / n >= g + 0.2 ? `Well clear of the ${this.guess}% that guessing gets.` : right / n > g + 0.05 ? `Better than guessing (${this.guess}%). The misses come back soon.` : `Close to what guessing gets (${this.guess}%). That’s what the reviews are for.`))(this.guess / 100)}</p>
-      <div class="dr-strip">${this.results.map((r, i) => `<i style="--n:${i}" class="${verdictClass(r.pts)}" title="${esc(TAGS[r.c.tag].name)}: ${VERDICT[r.pts].toLowerCase()}"></i>`).join('')}</div>
-      ${top.length ? `<p>Missed most: ${top.slice(0, 2).map(([t, k]) => `<b>${TAGS[t].plural}</b> (${k})`).join(', ')}. They’re back in 10 minutes.</p>` : '<p>No misses. Every card moved to a later box.</p>'}
+    const rows: Row[] = this.results.map((r) => ({ name: r.c.reveal, said: r.said, pts: r.pts, move: r.c.move, days: r.c.ahead }));
+    sessionPage(
+      this.root,
+      'short',
+      this.tag ? `Short term · ${TAGS[this.tag].plural}` : 'Short term',
+      rows,
+      this.guess,
+      `${top.length ? `<p class="ds-note">Missed most: ${top.slice(0, 2).map(([t, k]) => `<b>${TAGS[t].plural}</b> (${k})`).join(', ')}. They’re back in 10 minutes.</p>` : `<p class="ds-note">${right ? 'No misses. Every card moved to a later box.' : ''}</p>`}
       <div class="dr-start">
         <button class="btn primary" data-dr="start"${this.tag ? ` data-tag="${this.tag}"` : ''}>Another ${SESSION}</button>
         <button class="btn" data-dr="quit">Back to Drills</button>
-      </div>
-    </div>`;
+      </div>`,
+    );
   }
 
   private longHome(st: Store) {
@@ -595,7 +619,7 @@ export class DrillsView {
       st.long = [...(st.long ?? []), { at: Date.now(), lens: c.lens, read: this.lread, call: cr.pts, signal: worked }];
       save(st);
       box = record(st, c, cr.pts);
-      this.lresults.push({ c, read: this.lread, call: cr.pts });
+      this.lresults.push({ c, read: this.lread, call: cr.pts, said: a, move: out.move, sig: worked ? 1 : 0 });
     }
     this.lchart!.reveal(c.a, () => {
       const r = d.rates[c.key];
@@ -626,19 +650,16 @@ export class DrillsView {
     const call = this.lresults.reduce((s, r) => s + r.call, 0);
     const read = this.lresults.filter((r) => r.read).length;
     this.lsession = [];
-    this.root.innerHTML = `<div class="dr-inner dr-done">
-      <p class="dr-k">Session done${this.lens ? ` · ${LENSES[this.lens].name}` : ''}</p>
-      ${
-        n
-          ? `<p class="dr-score"><span>${score(call)}</span> of ${n}</p><p class="muted">calls right · you read the signal right ${read} of ${n} times</p>
-      <div class="dr-strip">${this.lresults.map((r, i) => `<i style="--n:${i}" class="${verdictClass(r.call)}"></i>`).join('')}</div>`
-          : '<p>Worked examples done. The next session is the real test.</p>'
-      }
-      <div class="dr-start">
+    const again = `<div class="dr-start">
         <button class="btn primary" data-dr="long"${this.lens ? ` data-lens="${this.lens}"` : ''}>Another round</button>
         <button class="btn" data-dr="quit">Back to Drills</button>
-      </div>
-    </div>`;
+      </div>`;
+    if (!n) {
+      this.root.innerHTML = `<div class="dr-inner dr-done"><p class="dr-k">Session done${this.lens ? ` · ${LENSES[this.lens].name}` : ''}</p><p>Worked examples done. The next session is the real test.</p>${again}</div>`;
+      return;
+    }
+    const rows: Row[] = this.lresults.map((r) => ({ name: `${r.c.name} · ${month(r.c.end)}`, said: r.said, pts: r.call, move: r.move, days: r.c.a, sig: r.sig }));
+    sessionPage(this.root, 'long', `Long term${this.lens ? ` · ${LENSES[this.lens].name}` : ''}`, rows, this.lguess, `<p class="ds-note">You read the signal right <b>${read} of ${n}</b> times. ${call > this.lresults.reduce((s, r) => s + r.sig, 0) ? 'Your calls beat the signal alone.' : 'The signal alone did as well or better: look for what it missed.'}</p>${again}`);
   }
 
   private onClick(e: Event) {
