@@ -3504,22 +3504,12 @@ body[data-view='home'] #help-btn {
   transition: transform 0.25s ease-out, border-color 0.2s;
   transform-style: preserve-3d;
 }
-.cr-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(240px circle at var(--gx, 50%) var(--gy, 0%), color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%);
-  opacity: 0;
-  transition: opacity 0.25s;
-}
 .cr-card.tilting {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
   transition: transform 0.08s linear, border-color 0.2s;
-}
-.cr-card.tilting::before {
-  opacity: 1;
+  /* The spotlight is part of the card's own background, so it sits behind the chart
+     and text instead of washing over them. */
+  background: radial-gradient(240px circle at var(--gx, 50%) var(--gy, 0%), color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%) var(--card);
 }
 .cr-card.quiet {
   border-style: dashed;
