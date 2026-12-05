@@ -371,3 +371,37 @@ export function wireHomeFlip(root: HTMLElement) {
     markSeen(f.dataset.lbFlip);
   });
 }
+
+/**
+ * Dev only (?demo-logbook): backdated sample calls on real stocks, graded against the
+ * real closes, so the whole Logbook can be tried without waiting days. Never in the build.
+ */
+export async function seedDemo() {
+  const c = await loadCloses();
+  if (!c) return;
+  const n = c.days.length;
+  const mk = (t: string, sector: string, secName: string, ago: number, win: Win, dir: Dir, d1: number): Idea => ({
+    id: `${t}-demo${ago}`,
+    t,
+    name: t,
+    sector,
+    secName,
+    dir,
+    win,
+    why: `Demo call on ${t}`,
+    date: c.days[n - 1 - ago],
+    at: Date.now() - ago * 864e5,
+    price: c.c[t]?.[n - 1 - ago] ?? 0,
+    ctx: { d1, secD1: -0.4, zVsSector: 2.1, relVol: 1.6, mood: 'Mixed', moodText: '', peers: [{ t: 'SPY', d1: 0.2 }] },
+  });
+  saveIdeas([
+    mk('AAPL', 'XLK', 'Tech', 30, 10, 1, 1.2),
+    mk('NVDA', 'XLK', 'Tech', 28, 20, -1, 2.1),
+    mk('XOM', 'XLE', 'Energy', 25, 5, 1, -0.8),
+    mk('JPM', 'XLF', 'Financials', 22, 10, -1, 1.5),
+    mk('F', 'XLY', 'Discretionary', 18, 5, 1, 2.2),
+    mk('PFE', 'XLV', 'Health care', 16, 10, 1, -1.1),
+    mk('TSLA', 'XLY', 'Discretionary', 14, 5, -1, 3.0),
+    mk('MSFT', 'XLK', 'Tech', 3, 10, 1, 0.9),
+  ]);
+}

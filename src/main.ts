@@ -1179,7 +1179,10 @@ wireHome($('#view-home'), renderHome);
 wireHomeFlip($('#view-home'));
 wireExplain();
 // Grade any calls whose time is up; a newly graded one waits face down on Home.
-refreshLogbook().then((n) => n && document.body.dataset.view === 'home' && renderHome());
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('demo-logbook')) {
+  history.replaceState(null, '', location.pathname);
+  import('./logbook').then(({ seedDemo }) => seedDemo()).then(() => refreshLogbook()).then(() => renderHome());
+} else refreshLogbook().then((n) => n && document.body.dataset.view === 'home' && renderHome());
 
 function finishTutorial() {
   tutorial.stop();
