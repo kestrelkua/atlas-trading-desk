@@ -103,6 +103,9 @@ function writeResult(date: string, r: DailyResult) {
 }
 
 export const dailyResult = (date: string): DailyResult | null => readAll()[date] ?? null;
+/** Every up-or-down call you got wrong, for the drill deck: the game's date and which call. */
+export const dailyMisses = (): { date: string; k: number; at: number; up: boolean }[] =>
+  Object.entries(readAll()).flatMap(([date, r]) => r.calls.map((c, k) => ({ date, k, at: CALLS[k], up: c.up, right: c.right })).filter((c) => !c.right && c.at != null));
 /** When each finished game was played, for Home's week dots and the passport. */
 export const dailyPlays = (): string[] => Object.values(readAll()).filter((r) => r.done).map((r) => r.at);
 
