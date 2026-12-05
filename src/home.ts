@@ -28,6 +28,8 @@ export interface HomeContext {
   daily: { label: string; played: boolean } | null;
   /** The next unfinished step of the first path, if any. */
   path: { n: number; of: number; title: string; sub: string; go: string; guide?: boolean } | null;
+  /** A graded Logbook call, face down until you turn it over (ready HTML, or ''). */
+  logbook: string;
 }
 
 export interface SectorPulse {
@@ -233,6 +235,7 @@ export function homeView(c: HomeContext, now = new Date()) {
         <button class="btn small primary" type="submit">Save</button>
       </form>
       ${c.fresh ? '' : `<div class="week" aria-label="Days played this week">${dots}</div>`}
+      ${c.logbook}
       ${card(c, now)}
       <nav class="doors" aria-label="Where to">
         <p class="door-group">Market</p>

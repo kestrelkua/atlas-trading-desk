@@ -5,6 +5,9 @@
  * Everything shown is measured; the questions it asks are prompts, not tips.
  */
 
+import { xpBlock, xpIcon } from './explain';
+import { addIdea, canUndo, loggedOn, undoIdea, type Dir, type Win } from './logbook';
+
 export type Level = 'beginner' | 'intermediate' | 'advanced';
 
 export interface Asset {
@@ -151,7 +154,7 @@ const TIDE: Record<Level, string[]> = {
 };
 
 /** Risk-on, risk-off or mixed, read from stocks, fear and credit, with the facts behind it. */
-function mood(m: MarketData, level: Level) {
+function moodOf(m: MarketData) {
   const a = m.assets;
   const spy = a.SPY?.d1 ?? 0, vix = a['^VIX']?.d1 ?? 0, hyg = a.HYG?.d1 ?? 0, tlt = a.TLT?.d1 ?? 0, gld = a.GLD?.d1 ?? 0;
   const on = spy > 0.3 && vix < 0 && hyg >= -0.1;
@@ -164,6 +167,11 @@ function mood(m: MarketData, level: Level) {
     Math.abs(tlt) >= 0.5 ? `Treasuries ${tlt > 0 ? 'up' : 'down'} ${Math.abs(tlt).toFixed(1)}%` : '',
     Math.abs(gld) >= 1 ? `gold ${gld > 0 ? 'up' : 'down'} ${Math.abs(gld).toFixed(1)}%` : '',
   ].filter(Boolean);
+  return { on, off, label, facts };
+}
+
+function mood(m: MarketData, level: Level) {
+  const { on, off, label, facts } = moodOf(m);
   const plain =
     level === 'beginner'
       ? on
@@ -247,7 +255,34 @@ function inPlayCard(p: InPlay, m: MarketData, level: Level) {
     </div>
     ${q ? `<p class="cr-q">${q}</p>` : ''}
     ${news.map((n) => `<a class="cr-news" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} <span>${shortDate(n.at)} ↗</span></a>`).join('')}
+    <div class="cr-log">${logArea(p.t, m.date)}</div>
   </article>`;
+}
+
+// ---------- Making a call for the Logbook ----------
+
+const CALL_NOTE =
+  'Say where this stock goes next and over how long. Your call is graded against the real close that many trading days from tonight, and saved with what the market looked like today, so you can see later what you were looking at.';
+
+function logArea(t: string, date: string) {
+  const i = loggedOn(t, date);
+  if (!i) return `<button class="cr-log-btn" data-cr="log" data-t="${esc(t)}">Make a call</button>`;
+  return `<p class="cr-logged"><span class="${i.dir > 0 ? 'up' : 'down'}">${i.dir > 0 ? '▲ Up' : '▼ Down'}</span> over ${i.win} days, logged.
+    ${canUndo(i) ? `<button class="link-btn" data-cr="log-undo" data-id="${esc(i.id)}">Undo</button>` : ''}
+    <button class="link-btn" data-go="logbook">Logbook →</button></p>`;
+}
+
+function logForm(t: string) {
+  return `<form class="lb-form" data-t="${esc(t)}" data-win="10">
+    ${xpBlock('logbook-call', CALL_NOTE)}
+    <div class="lb-form-row"><span class="lb-k">Your call ${xpIcon('logbook-call', CALL_NOTE)}</span>
+      <div class="seg" role="group" aria-label="Direction"><button type="button" data-cr="log-dir" data-v="1">▲ Up</button><button type="button" data-cr="log-dir" data-v="-1">▼ Down</button></div></div>
+    <div class="lb-form-row"><span class="lb-k">Over</span>
+      <div class="seg" role="group" aria-label="Trading days">${[5, 10, 20].map((w) => `<button type="button" data-cr="log-win" data-v="${w}" class="${w === 10 ? 'active' : ''}">${w} days</button>`).join('')}</div></div>
+    <input name="why" maxlength="120" autocomplete="off" placeholder="One line on why" aria-label="One line on why" />
+    <p class="lb-err" aria-live="polite"></p>
+    <div class="lb-form-acts"><button type="submit" class="btn primary small">Save call</button><button type="button" class="btn ghost small" data-cr="log-cancel">Cancel</button></div>
+  </form>`;
 }
 
 // ---------- Chain reactions ----------
@@ -306,6 +341,7 @@ export class ChartRoomView {
 
   constructor(private root: HTMLElement) {
     root.addEventListener('click', (e) => this.onClick(e));
+    root.addEventListener('submit', (e) => this.saveCall(e));
     root.addEventListener('pointermove', (e) => this.tilt(e));
     root.addEventListener('pointerleave', () => this.untilt(), true);
   }
@@ -446,6 +482,34 @@ export class ChartRoomView {
   private onClick(e: Event) {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-cr]');
     if (!el) return;
+    const card = el.closest<HTMLElement>('.cr-card');
+    const form = el.closest<HTMLFormElement>('.lb-form');
+    switch (el.dataset.cr) {
+      case 'log': {
+        const area = el.closest<HTMLElement>('.cr-log')!;
+        area.innerHTML = logForm(el.dataset.t!);
+        card?.classList.add('logging');
+        this.reset(card!);
+        area.querySelector<HTMLElement>('[data-cr="log-dir"]')?.focus();
+        return;
+      }
+      case 'log-cancel':
+        card?.classList.remove('logging');
+        el.closest<HTMLElement>('.cr-log')!.innerHTML = logArea(form!.dataset.t!, this.data!.date);
+        return;
+      case 'log-dir':
+      case 'log-win':
+        el.parentElement!.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === el));
+        form!.dataset[el.dataset.cr === 'log-dir' ? 'dir' : 'win'] = el.dataset.v;
+        form!.querySelector('.lb-err')!.textContent = '';
+        return;
+      case 'log-undo': {
+        const area = el.closest<HTMLElement>('.cr-log')!;
+        undoIdea(el.dataset.id!);
+        area.innerHTML = logArea(card!.id.replace('cr-card-', ''), this.data!.date);
+        return;
+      }
+    }
     if (el.dataset.cr === 'level') {
       const l = el.dataset.l as Level;
       if (l === this.level) return;
@@ -457,10 +521,53 @@ export class ChartRoomView {
     }
   }
 
+  private saveCall(e: Event) {
+    const form = (e.target as HTMLElement).closest<HTMLFormElement>('.lb-form');
+    if (!form || !this.data) return;
+    e.preventDefault();
+    const err = form.querySelector('.lb-err')!;
+    const why = (form.elements.namedItem('why') as HTMLInputElement).value.trim();
+    if (!form.dataset.dir) return void (err.textContent = 'Pick up or down first.');
+    if (!why) return void (err.textContent = 'Write one line on why. It’s what you’ll learn from later.');
+    const m = this.data;
+    const p = m.inPlay.find((x) => x.t === form.dataset.t);
+    if (!p) return;
+    const sec = p.sector ? m.assets[p.sector] : null;
+    const md = moodOf(m);
+    addIdea({
+      t: p.t,
+      name: p.name,
+      sector: p.sector,
+      secName: sec?.name ?? null,
+      dir: +form.dataset.dir as Dir,
+      win: +(form.dataset.win ?? 10) as Win,
+      why,
+      date: m.date,
+      price: p.closes[p.closes.length - 1],
+      ctx: {
+        d1: p.d1,
+        secD1: sec?.d1 ?? null,
+        zVsSector: p.zVsSector,
+        relVol: p.relVol,
+        mood: md.label,
+        moodText: md.facts.join(', '),
+        peers: p.peers.slice(0, 3).map((x) => ({ t: x.t, d1: x.d1 })),
+      },
+    });
+    const card = form.closest<HTMLElement>('.cr-card')!;
+    card.classList.remove('logging');
+    card.classList.add('logged');
+    const area = form.closest<HTMLElement>('.cr-log')!;
+    area.innerHTML = logArea(p.t, m.date);
+    // The Undo only lasts a few seconds; after that the call stands.
+    setTimeout(() => area.isConnected && (area.innerHTML = logArea(p.t, m.date)), 10_500);
+  }
+
   /** A slight 3D tilt toward the cursor on in-play cards (mouse only). */
   private tilt(e: PointerEvent) {
     if (e.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const card = (e.target as HTMLElement).closest<HTMLElement>('[data-tilt]');
+    let card = (e.target as HTMLElement).closest<HTMLElement>('[data-tilt]');
+    if (card?.classList.contains('logging')) card = null;
     this.root.querySelectorAll<HTMLElement>('[data-tilt].tilting').forEach((c) => c !== card && this.reset(c));
     if (!card) return;
     const r = card.getBoundingClientRect();

@@ -13,6 +13,8 @@ import { Replay } from './replay';
 import { SKILLS, scoreRound } from './skills';
 import { TUTORIAL_CHART, TUTORIAL_NEWS_BAR, Tutorial, tutorialResult } from './tutorial';
 import { WarRoom } from './war';
+import { wireExplain } from './explain';
+import { homeFlip, markSeen, openLogbook, refreshLogbook, wireHomeFlip } from './logbook';
 import { DailyView, dailyLabel, dailyPlays, dailyResult, loadDailyGame } from './daily';
 import { ChartRoomView, loadMarket } from './chartroom';
 import { pathSteps } from './path';
@@ -937,7 +939,10 @@ const GROUPS: Record<string, { view: string; name: string }[]> = {
     { view: 'sim', name: 'Simulator' },
     { view: 'war', name: 'War Room' },
   ],
-  learn: [{ view: 'lessons', name: 'Lessons & Progress' }],
+  learn: [
+    { view: 'lessons', name: 'Lessons & Progress' },
+    { view: 'logbook', name: 'Logbook' },
+  ],
 };
 const LAST_ROOM_KEY = 'atlas.nav.last';
 const groupOf = (view: string) => Object.keys(GROUPS).find((g) => GROUPS[g].some((r) => r.view === view)) ?? null;
@@ -982,7 +987,7 @@ function showView(view: string) {
   document.body.dataset.view = view;
   rememberRoom(view);
   renderNav(view);
-  for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons']) $(`#view-${v}`).hidden = v !== view;
+  for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons', 'logbook']) $(`#view-${v}`).hidden = v !== view;
   if (view !== 'sim' && state.phase === 'playing') togglePlay();
   if (view !== 'sim') saveSim();
   if (view !== 'war') war.pause();
@@ -991,6 +996,10 @@ function showView(view: string) {
   if (view !== 'room') room.pause();
   if (view === 'room') room.open();
   if (view === 'lessons') renderLessons();
+  if (view === 'logbook') {
+    markSeen();
+    openLogbook($('#view-logbook'));
+  }
   if (view === 'war') war.ensureStarted();
   if (view === 'home') {
     homeLine = null;
@@ -1159,6 +1168,7 @@ function renderHome() {
       pulse,
       daily: dailyDoor,
       path: nextPathStep(p.tutorialDone),
+      logbook: homeFlip(),
     },
     now,
   );
@@ -1166,6 +1176,13 @@ function renderHome() {
   loadWeather();
 }
 wireHome($('#view-home'), renderHome);
+wireHomeFlip($('#view-home'));
+wireExplain();
+// Grade any calls whose time is up; a newly graded one waits face down on Home.
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('demo-logbook')) {
+  history.replaceState(null, '', location.pathname);
+  import('./logbook').then(({ seedDemo }) => seedDemo()).then(() => refreshLogbook()).then(() => renderHome());
+} else refreshLogbook().then((n) => n && document.body.dataset.view === 'home' && renderHome());
 
 function finishTutorial() {
   tutorial.stop();
