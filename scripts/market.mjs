@@ -420,5 +420,16 @@ const out = {
 };
 await mkdir(OUT, { recursive: true });
 await writeFile(`${OUT}/latest.json`, JSON.stringify(out));
+
+// The Logbook grades calls in the browser against real closes: every stock, every sector
+// and the S&P 500 over the last CLOSE_DAYS trading days, long enough to grade a 20-day
+// call for someone who comes back a couple of months later.
+const CLOSE_DAYS = 80;
+const from = Math.max(0, N - CLOSE_DAYS);
+const closes = { date, days: days.slice(from), c: {} };
+for (const k of ['SPY', ...SECTORS.map((a) => a.key), ...universe.map((u) => u.t)]) {
+  if (S[k]) closes.c[k] = S[k].c.slice(from).map((x) => round(x));
+}
+await writeFile(`${OUT}/closes.json`, JSON.stringify(closes));
 const kb = (JSON.stringify(out).length / 1024).toFixed(0);
 console.log(`${date}: ${inPlay.length} in play (${inPlay.map((p) => p.t).join(', ')}), ${chains.length} chains, ${weeks.length} weekly folds, ${kb} KB`);

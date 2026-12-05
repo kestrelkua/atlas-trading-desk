@@ -70,11 +70,13 @@ Every War Room game should feel new while teaching the same core ideas. Two rout
 - **Protein**: a how-to-read guide that lights up each part, a profile for every shape, and a 1° to 4° structure switch
 
 ## Chart Room: next phases
-- **Phase 4, the Logbook**: save an idea (stock, up or down, 5, 10 or 20 days, one line why) with the market's context at the time; grade it automatically; a full page under Learn
+- **Phase 4, the Logbook** ✓ (v1.0): make a call from a Chart Room card (up or down, 5, 10 or 20 days, one line why), saved with the market's context that day; graded in the browser against real closes from the nightly `closes.json`; Learn → Logbook; a graded call waits face down on Home until you turn it over. No edits or deletes after a 10-second undo, so the record stays honest
 - **Phase 5, protein v2**: zoom between the four structure levels, click a sector to unfold its stocks, click from protein to card and back, lead-and-lag flow along links, spin speed from volatility, label collision avoidance
 - **Phase 6**: sector rotation chart and correlation table for Advanced; reorganize the site into Home, Market, Practice and Learn once the Chart Room has been lived with
 
 ## Next up
+- **Flashcards page (Practice or Learn)**: animated flip cards built on frozen real charts, as a drill: "up, down or sideways over the next 10 bars?" Every miss is saved and comes back sooner (spaced repetition), drawing from three sources: the drills themselves, Game of the Day misses, and wrong Logbook calls (each is a pattern you misread). Lessons can open straight into a matching deck. Later decks: fundamental analysis (P/E, margins, debt) and technical terms
+- **Explanations show once**: every explanation appears in full the first time, with a "Got it", then folds into a small ⓘ beside its heading (`src/explain.ts`). Use it for every new feature, and retrofit the older pages over time
 - **Prediction drills**: freeze the chart and ask "up, down or sideways over the next 10 bars?" 5-second reps, spaced repetition on the patterns you miss
 - **Real historical headlines**: attach real news to the bar it happened on, rewritten by Claude (offline, at data-build time) so it doesn't give away the ticker
 - **Lesson drills**: each lesson gets a matching scenario chosen from the library (e.g. a squeeze lesson starts you on a real squeeze)
