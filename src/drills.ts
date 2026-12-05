@@ -10,7 +10,8 @@
 import { dailyMisses } from './daily';
 import { xpBlock, xpIcon } from './explain';
 import { loadIdeas } from './logbook';
-import { answer, classify, type Bar, type Tag } from '../scripts/drill-read.mjs';
+import { answer, classify, credit, type Bar, type Tag } from '../scripts/drill-read.mjs';
+import { LENSES, LongChart, SIGNAL_TEXT, type Lens, type LongCard, type LongDeck } from './drills-long';
 
 export type { Tag };
 type Ans = 1 | 0 | -1;
@@ -36,6 +37,8 @@ interface Card {
   line: boolean;
   show: number;
   ahead: number;
+  /** Days kept after the exit, shown faded on the reveal. */
+  after: number;
   tag: Tag;
   ans: Ans;
   /** % move over the hidden days. */
@@ -51,7 +54,12 @@ interface Progress {
 }
 interface Store {
   cards: Record<string, Progress>;
-  log: { at: number; tag: Tag; ok: boolean }[];
+  /** `half`: half credit, the right direction with the wrong size or timing. */
+  log: { at: number; tag: Tag; ok: boolean; half?: boolean }[];
+  /** Long-term answers: did you read the signal, was your call right, did the signal itself work. */
+  long?: { at: number; lens: Lens; read: boolean; call: number | boolean; signal: boolean }[];
+  /** Lenses whose worked examples you've been through. */
+  seen?: Lens[];
 }
 
 const KEY = 'atlas.drills.v1';
@@ -68,7 +76,8 @@ const base = import.meta.env.BASE_URL;
 function makeCard(id: string, src: Src, bars: Bar[], show: number, ahead: number, reveal: string, line = false): Card | null {
   if (bars.length < show + ahead || show < 20) return null;
   const vis = bars.slice(0, show);
-  return { id, src, bars: bars.slice(0, show + ahead), line, show, ahead, tag: classify(vis, line), ...answer(bars, show, ahead), reveal };
+  const after = Math.min(5, bars.length - show - ahead);
+  return { id, src, bars: bars.slice(0, show + ahead + after), line, show, ahead, after, tag: classify(vis, line), ...answer(bars, show, ahead), reveal };
 }
 
 // ---------- The cards ----------
@@ -80,8 +89,8 @@ let deckP: Promise<{ cards: Card[]; rates: Rates; sample: number }> | null = nul
 function loadDeck() {
   deckP ??= fetch(`${base}drills/deck.json`)
     .then((r) => (r.ok ? r.json() : null))
-    .then((d: { show: number; ahead: number; sample: number; rates: Record<Tag, { n: number; up: number; side: number; down: number }>; cards: { id: string; name: string; end: string; b: Bar[] }[] } | null) => ({
-      cards: (d?.cards ?? []).map((x) => makeCard(x.id, 'deck', x.b, d!.show, d!.ahead, `${x.name} · ${month(x.end)}`)).filter((x): x is Card => !!x),
+    .then((d: { show: number; ahead: number; sample: number; rates: Record<Tag, { n: number; up: number; side: number; down: number }>; cards: { id: string; name: string; end: string; a?: number; b: Bar[] }[] } | null) => ({
+      cards: (d?.cards ?? []).map((x) => makeCard(x.id, 'deck', x.b, d!.show, x.a ?? d!.ahead, `${x.name} · ${month(x.end)}`)).filter((x): x is Card => !!x),
       rates: new Map(Object.entries(d?.rates ?? {})) as Rates,
       sample: d?.sample ?? 0,
     }))
@@ -123,6 +132,7 @@ function load(): Store {
 }
 function save(s: Store) {
   s.log = s.log.slice(-600);
+  if (s.long) s.long = s.long.slice(-600);
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
   } catch {}
@@ -158,25 +168,61 @@ function buildSession(all: Card[], st: Store, tag: Tag | null): Card[] {
   return [...due.slice(0, SESSION), ...mixed].slice(0, SESSION);
 }
 
-function record(st: Store, c: Card, ok: boolean) {
+/** `pts`: 1 right, 0.5 half right (the card keeps its box), 0 missed (back to the start). */
+function record(st: Store, c: { id: string; tag?: Tag }, pts: number) {
   const p = st.cards[c.id];
-  const box = p ? (ok ? Math.min(p.box + 1, LEARNED) : 0) : ok ? 2 : 0;
-  st.cards[c.id] = { box, due: Date.now() + WAIT[box], n: (p?.n ?? 0) + 1, right: (p?.right ?? 0) + (ok ? 1 : 0) };
-  st.log.push({ at: Date.now(), tag: c.tag, ok });
+  const box = pts === 1 ? (p ? Math.min(p.box + 1, LEARNED) : 2) : pts > 0 ? (p ? p.box : 1) : 0;
+  st.cards[c.id] = { box, due: Date.now() + WAIT[box], n: (p?.n ?? 0) + 1, right: (p?.right ?? 0) + pts };
+  if (c.tag) st.log.push({ at: Date.now(), tag: c.tag, ok: pts === 1, ...(pts === 0.5 ? { half: true } : {}) });
   save(st);
   return box;
+}
+
+// ---------- Long term ----------
+
+const LONG_SESSION = 8;
+let longP: Promise<LongDeck | null> | null = null;
+const loadLong = () => (longP ??= fetch(`${base}drills/long.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+
+/** The sideways band for a long card's window: ±3% over 30 days, scaled by the square root of time. */
+const longCut = (d: LongDeck, a: number) => d.band * Math.sqrt(a / d.ahead);
+
+/** Worked examples first (once per lens), then reviews that are due, then new cards. */
+function buildLong(d: LongDeck, st: Store, lens: Lens | null): LongCard[] {
+  const now = Date.now();
+  const pool = d.cards.filter((c) => !lens || c.lens === lens);
+  const learn = lens && !(st.seen ?? []).includes(lens) ? pool.filter((c) => c.learn) : [];
+  const tests = pool.filter((c) => !c.learn);
+  const due = tests.filter((c) => st.cards[c.id] && st.cards[c.id].box < LEARNED && st.cards[c.id].due <= now);
+  const fresh = shuffle(tests.filter((c) => !st.cards[c.id]));
+  return [...learn, ...due, ...fresh].slice(0, LONG_SESSION + learn.length);
 }
 
 // ---------- Drawing ----------
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const signed = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}%`;
+const VERDICT: Record<number, string> = { 1: 'Right', 0.5: 'Half credit', 0: 'Missed' };
+const verdictClass = (pts: number) => (pts === 1 ? 'ok' : pts > 0 ? 'half' : 'miss');
+/** "4½" for scores with half credit. */
+const score = (x: number) => `${Math.floor(x)}${x % 1 ? '½' : ''}`.replace(/^0½/, '½');
+/** Why a call got half credit: it came true on a ghost day after the exit. */
+const lateWhy = (said: Ans, late: number, move: number) =>
+  `<span class="dr-late">Half credit: ${late} more day${late > 1 ? 's' : ''} and you’d have been right${said === 0 ? `, at ${signed(move)}` : `: ${move >= 0 ? 'up' : 'down'} ${Math.abs(move).toFixed(1)}%`}.</span>`;
+/** Averages the credit of every possible answer over the deck: the guessing baseline. */
+function guessRate(cards: Card[]) {
+  if (!cards.length) return 33;
+  let pts = 0;
+  for (const c of cards) for (const a of [1, 0, -1] as Ans[]) pts += credit(c.bars, c.show, c.ahead, a, undefined, c.after).pts;
+  return Math.round((pts / (cards.length * 3)) * 100);
+}
 const word = (a: Ans | null) => (a === 1 ? 'up' : a === -1 ? 'down' : a === 0 ? 'sideways' : '');
 
 function chart(c: Card, reveal: boolean) {
   const W = 400, H = 150;
-  const bars = reveal ? c.bars : c.bars.slice(0, c.show);
-  const total = c.show + c.ahead;
+  const exitAt = c.show + c.ahead;
+  const total = exitAt + (reveal ? c.after : 0);
+  const bars = reveal ? c.bars.slice(0, total) : c.bars.slice(0, c.show);
   const lo = Math.min(...bars.map((b) => b[2])), hi = Math.max(...bars.map((b) => b[1]));
   const y = (v: number) => (H - 6 - ((v - lo) / (hi - lo || 1)) * (H - 12)).toFixed(1);
   const w = W / total;
@@ -184,19 +230,27 @@ function chart(c: Card, reveal: boolean) {
   let body: string;
   if (c.line) {
     const pts = (from: number, to: number) => bars.slice(from, to).map((b, i) => `${((from + i) * w + w / 2).toFixed(1)},${y(b[3])}`).join(' ');
-    body = `<polyline class="dr-line" points="${pts(0, c.show)}" />${reveal ? `<polyline class="dr-line after ${c.move >= 0 ? 'up' : 'down'}" points="${pts(c.show - 1, bars.length)}" pathLength="1" />` : ''}`;
+    body = `<polyline class="dr-line" points="${pts(0, c.show)}" />${reveal ? `<polyline class="dr-line after ${c.move >= 0 ? 'up' : 'down'}" points="${pts(c.show - 1, exitAt)}" pathLength="1" />${c.after ? `<polyline class="dr-line post" points="${pts(exitAt - 1, total)}" />` : ''}` : ''}`;
   } else {
     body = bars
       .map((b, i) => {
         const x = i * w + w / 2;
         const up = b[3] >= b[0];
         const top = y(Math.max(b[0], b[3])), bot = y(Math.min(b[0], b[3]));
-        return `<g class="dr-bar ${up ? 'up' : 'down'}${i >= c.show ? ' after' : ''}" style="--i:${i - c.show}"><line x1="${x}" x2="${x}" y1="${y(b[1])}" y2="${y(b[2])}" /><rect x="${(x - w * 0.32).toFixed(1)}" y="${top}" width="${(w * 0.64).toFixed(1)}" height="${Math.max(1, +bot - +top).toFixed(1)}" /></g>`;
+        return `<g class="dr-bar ${up ? 'up' : 'down'}${i >= c.show ? ' after' : ''}${i >= exitAt ? ' post' : ''}" style="--i:${i - c.show}"><line x1="${x}" x2="${x}" y1="${y(b[1])}" y2="${y(b[2])}" /><rect x="${(x - w * 0.32).toFixed(1)}" y="${top}" width="${(w * 0.64).toFixed(1)}" height="${Math.max(1, +bot - +top).toFixed(1)}" /></g>`;
       })
       .join('');
   }
   const shade = reveal ? '' : `<rect class="dr-hidden" x="${cut}" y="0" width="${W - cut}" height="${H}" /><text class="dr-q" x="${cut + (W - cut) / 2}" y="${H / 2 + 6}" text-anchor="middle">?</text>`;
-  return `<svg class="dr-chart${reveal ? ' revealed' : ''}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${body}${shade}<line class="dr-cut" x1="${cut}" x2="${cut}" y1="0" y2="${H}" /></svg>`;
+  const exit = reveal && c.after ? `<line class="dr-exit" x1="${exitAt * w}" x2="${exitAt * w}" y1="0" y2="${H}" /><text class="dr-exit-t" x="${exitAt * w + 4}" y="12">exit</text>` : '';
+  return `<svg class="dr-chart${reveal ? ' revealed' : ''}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${body}${shade}<line class="dr-cut" x1="${cut}" x2="${cut}" y1="0" y2="${H}" />${exit}</svg>`;
+}
+
+/** The ghost day that earned half credit: a gold line, drawn into the revealed chart. */
+function lateMark(c: Card, k: number) {
+  const W = 400, H = 150;
+  const x = ((c.show + c.ahead + k - 0.5) * W) / (c.show + c.ahead + c.after);
+  return `<line class="dr-late-l" x1="${x}" x2="${x}" y1="0" y2="${H}" /><text class="dr-late-t" x="${x - 4}" y="${H - 6}" text-anchor="end">+${k}d</text>`;
 }
 
 const SRC_LABEL: Record<Src, string> = { deck: 'Real chart', daily: 'Game of the Day miss', logbook: 'Logbook miss' };
@@ -206,23 +260,35 @@ function boxes(box: number) {
 }
 
 const INTRO =
-  'Each card is 40 real days of a real stock, disguised. You get five seconds: will it go up, down or sideways over the next days? Then the card turns over and shows what really happened, and which stock it was. Cards you miss come back within minutes; cards you get right come back later and later until they’re learned. Your Game of the Day misses and wrong Logbook calls join the deck on their own.';
+  'Two ways to practise reading real charts. Short term: 40 real days, five seconds, and you call where the next week or two went. Long term: about 180 days you can drag back through, one indicator at a time, and no clock. Every card is a real stock, disguised, and names itself after you answer. Cards you miss come back within minutes; cards you get right come back later and later until they’re learned. Your Game of the Day misses and wrong Logbook calls join the short-term deck on their own.';
 const GRADING =
-  'Sideways means it moved less than about half its normal swing for that many days, judged from how much this stock was moving in the chart. That cut puts roughly a third of moves in each answer, so pure guessing scores about 33%. Running out of time counts as a miss: this trains a first read, not a long study.';
+  'Each card asks about 7 to 14 days, ending where that move gave a good exit: its best close, with the next days not beating it. Sideways means it ended within ±1.5% (scaled a little for longer or shorter windows) and never strayed far. Cards are only cut at moments where the move went one clear way, so there’s a fair answer. Up, down and sideways each come up about a third of the time, so a pure guess gets about a third right. Half credit: if your call was wrong at the exit but came true on one of the faded ghost days after it, you were early, not wrong, and get half a point; with that, guessing scores about 39% (measured on this deck). Running out of time counts as a miss: this trains a first read.';
+const LONG_NOTE =
+  'Each lens shows the chart through one tool only. The card stops at a real signal from that tool, so first you read the signal (tap the day it happened, or say what it means), then you call the move, ending at that move’s exit (±3% counts as sideways). Drag the chart back to find support, resistance and earlier swings. Three scores per lens: how often you read the signal right, how often your call was right, and how often the signal alone would have been right. Beating the signal is the goal. A call that comes true on one of the ghost days after the exit gets half credit.';
 
 // ---------- The page ----------
 
 export class DrillsView {
   private all: Card[] = [];
+  /** What answering at random would score on this deck, half credit included, in %. */
+  private guess = 33;
   private rates: Rates = new Map();
   private session: Card[] = [];
   private k = 0;
-  private results: { c: Card; ok: boolean; said: Ans | null }[] = [];
+  private results: { c: Card; pts: number; said: Ans | null }[] = [];
   private answered = false;
   private raf = 0;
   private left = SECONDS;
   private last = 0;
   private tag: Tag | null = null;
+  private long: LongDeck | null = null;
+  private lsession: LongCard[] = [];
+  private lk = 0;
+  private lens: Lens | null = null;
+  private lchart: LongChart | null = null;
+  private lstep: 'read' | 'call' | 'done' = 'read';
+  private lread = false;
+  private lresults: { c: LongCard; read: boolean; call: number }[] = [];
 
   constructor(private root: HTMLElement) {
     root.addEventListener('click', (e) => this.onClick(e));
@@ -234,24 +300,29 @@ export class DrillsView {
     this.stop();
     this.session = [];
     this.root.innerHTML = '<div class="dr-inner"><p class="muted dr-loading">Shuffling the deck…</p></div>';
-    const [deck, misses] = await Promise.all([loadDeck(), missCards()]);
+    const [deck, misses, long] = await Promise.all([loadDeck(), missCards(), loadLong()]);
     this.all = [...misses, ...deck.cards];
     this.rates = deck.rates;
+    this.guess = guessRate(deck.cards);
+    this.long = long;
     this.home();
   }
 
   pause() {
     this.stop();
-    if (this.session.length && !this.answered) this.home();
+    if ((this.session.length && !this.answered) || this.lsession.length) this.home();
   }
 
   private stop() {
     cancelAnimationFrame(this.raf);
+    this.lchart?.dispose();
+    this.lchart = null;
   }
 
   private home() {
     this.stop();
     this.session = [];
+    this.lsession = [];
     const st = load();
     const now = Date.now();
     const due = this.all.filter((c) => dueOf(c, st, now)).length;
@@ -263,7 +334,7 @@ export class DrillsView {
     for (const l of st.log) {
       const r = byTag.get(l.tag) ?? { n: 0, ok: 0 };
       r.n++;
-      if (l.ok) r.ok++;
+      r.ok += l.ok ? 1 : l.half ? 0.5 : 0;
       byTag.set(l.tag, r);
     }
     const tags = (Object.keys(TAGS) as Tag[]).filter((t) => this.all.some((c) => c.tag === t));
@@ -271,9 +342,10 @@ export class DrillsView {
     this.root.innerHTML = `<div class="dr-inner">
       <header class="dr-head">
         <p class="eyebrow">Practice · Drills</p>
-        <h2>Read it in five seconds ${xpIcon('drills', INTRO)}</h2>
+        <h2>Drills ${xpIcon('drills', INTRO)}</h2>
         ${xpBlock('drills', INTRO)}
       </header>
+      <h3 class="dr-h dr-part">Short term <span class="dr-part-sub">five seconds a card</span></h3>
       <div class="dr-stats">
         <div class="dr-stat"><span class="dr-k">Due now</span><span class="dr-num">${due}</span><span class="dr-sub">${misses ? `${misses} from your misses` : next && !due ? `next ${until(next)}` : 'reviews waiting'}</span></div>
         <div class="dr-stat"><span class="dr-k">In rotation</span><span class="dr-num">${rotating}</span><span class="dr-sub">cards coming back</span></div>
@@ -293,13 +365,14 @@ export class DrillsView {
             const pct = enough ? Math.round((r.ok / r.n) * 100) : null;
             return `<button class="dr-tag${enough ? '' : ' thin'}" data-dr="start" data-tag="${t}" title="${esc(TAGS[t].about)} Tap to drill only ${TAGS[t].plural}.">
               <span class="dr-tag-name">${TAGS[t].name}</span>
-              <span class="dr-tag-bar"><i style="width:${pct ?? 0}%"></i><b style="left:33%"></b></span>
+              <span class="dr-tag-bar"><i style="width:${pct ?? 0}%"></i><b style="left:${this.guess}%"></b></span>
               <span class="dr-tag-num">${pct != null ? `${pct}%` : r ? `${r.n}/5` : 'new'}</span>
             </button>`;
           })
           .join('')}</div>
-        <p class="muted small">The tick on each bar marks 33%, what guessing would score. A pattern’s score shows after 5 answers.</p>
+        <p class="muted small">The tick on each bar marks ${this.guess}%, what guessing would score (half credit included). A pattern’s score shows after 5 answers.</p>
       </section>
+      ${this.longHome(st)}
       <p class="muted small dr-foot">Real daily prices from Yahoo Finance, rebased to 100 so the price doesn’t give the stock away. Nothing here is investment advice.</p>
     </div>`;
   }
@@ -322,7 +395,7 @@ export class DrillsView {
     this.root.innerHTML = `<div class="dr-inner dr-play">
       <div class="dr-top">
         <button class="link-btn" data-dr="quit">← Drills</button>
-        <span class="dr-dots">${this.session.map((_, i) => `<i class="${i < this.k ? (this.results[i].ok ? 'ok' : 'miss') : i === this.k ? 'now' : ''}"></i>`).join('')}</span>
+        <span class="dr-dots">${this.session.map((_, i) => `<i class="${i < this.k ? verdictClass(this.results[i].pts) : i === this.k ? 'now' : ''}"></i>`).join('')}</span>
       </div>
       <div class="dr-flip"><div class="dr-flip-in">
         <section class="dr-face front">
@@ -373,35 +446,196 @@ export class DrillsView {
     this.answered = true;
     this.stop();
     const c = this.session[this.k];
-    const ok = a === c.ans;
-    const box = record(load(), c, ok);
-    this.results.push({ c, ok, said: a });
-    const moved = c.ans === 0 ? `It moved only ${signed(c.move)}: sideways.` : `It ${c.move >= 0 ? 'rose' : 'fell'} ${Math.abs(c.move).toFixed(1)}%.`;
+    const cr = credit(c.bars, c.show, c.ahead, a, undefined, c.after);
+    const pts = cr.pts;
+    const box = record(load(), c, pts);
+    this.results.push({ c, pts, said: a });
+    const moved =
+      c.ans === 0
+        ? `It moved only ${signed(c.move)} in ${c.ahead} days: sideways.`
+        : `It ${c.move >= 0 ? 'rose' : 'fell'} ${Math.abs(c.move).toFixed(1)}% in ${c.ahead} days${c.src === 'deck' ? `, to the ${c.move >= 0 ? 'highest' : 'lowest'} close of that move: a good place to take profit` : ''}.`;
     const q = (s: string) => this.root.querySelector<HTMLElement>(s)!;
-    q('.dr-verdict').textContent = a === null ? 'Time up' : ok ? 'Right' : 'Missed';
-    q('.dr-verdict').className = `dr-verdict ${ok ? 'ok' : 'miss'}`;
-    q('.dr-said').innerHTML = `${a === null ? 'No answer in time.' : `You said <b>${word(a)}</b>.`} ${moved}`;
+    q('.dr-verdict').textContent = a === null ? 'Time up' : VERDICT[pts];
+    q('.dr-verdict').className = `dr-verdict ${verdictClass(pts)}`;
+    q('.dr-said').innerHTML = `${a === null ? 'No answer in time.' : `You said <b>${word(a)}</b>.`} ${moved}${cr.late ? ` ${lateWhy(a!, cr.late, cr.move!)}` : ''}`;
     q('.dr-when').innerHTML = `${WAIT_TEXT[box]} ${boxes(box)}`;
     this.root.querySelector(`[data-a="${a}"]`)?.classList.add('picked');
-    this.root.querySelector('.dr-flip')!.classList.add('turned', ok ? 'ok' : 'miss');
+    if (cr.late) this.root.querySelector('.dr-face.back .dr-chart')?.insertAdjacentHTML('beforeend', lateMark(c, cr.late));
+    this.root.querySelector('.dr-flip')!.classList.add('turned', verdictClass(pts));
     setTimeout(() => q('.dr-next')?.focus({ preventScroll: true }), 700);
   }
 
   private summary() {
     const n = this.results.length;
-    const right = this.results.filter((r) => r.ok).length;
+    const right = this.results.reduce((s, r) => s + r.pts, 0);
     const missed = new Map<Tag, number>();
-    for (const r of this.results) if (!r.ok) missed.set(r.c.tag, (missed.get(r.c.tag) ?? 0) + 1);
+    for (const r of this.results) if (!r.pts) missed.set(r.c.tag, (missed.get(r.c.tag) ?? 0) + 1);
     const top = [...missed.entries()].sort((a, b) => b[1] - a[1]);
     this.session = [];
     this.root.innerHTML = `<div class="dr-inner dr-done">
       <p class="dr-k">Session done</p>
-      <p class="dr-score"><span>${right}</span> of ${n}</p>
-      <p class="muted">${right / n >= 0.6 ? 'Well clear of the 33% that guessing gets.' : right / n > 0.4 ? 'Better than guessing (33%). The misses come back soon.' : 'Close to what guessing gets (33%). That’s what the reviews are for.'}</p>
-      <div class="dr-strip">${this.results.map((r, i) => `<i style="--n:${i}" class="${r.ok ? 'ok' : 'miss'}" title="${esc(TAGS[r.c.tag].name)}: ${r.ok ? 'right' : 'missed'}"></i>`).join('')}</div>
+      <p class="dr-score"><span>${score(right)}</span> of ${n}</p>
+      <p class="muted">${(g => (right / n >= g + 0.2 ? `Well clear of the ${this.guess}% that guessing gets.` : right / n > g + 0.05 ? `Better than guessing (${this.guess}%). The misses come back soon.` : `Close to what guessing gets (${this.guess}%). That’s what the reviews are for.`))(this.guess / 100)}</p>
+      <div class="dr-strip">${this.results.map((r, i) => `<i style="--n:${i}" class="${verdictClass(r.pts)}" title="${esc(TAGS[r.c.tag].name)}: ${VERDICT[r.pts].toLowerCase()}"></i>`).join('')}</div>
       ${top.length ? `<p>Missed most: ${top.slice(0, 2).map(([t, k]) => `<b>${TAGS[t].plural}</b> (${k})`).join(', ')}. They’re back in 10 minutes.</p>` : '<p>No misses. Every card moved to a later box.</p>'}
       <div class="dr-start">
         <button class="btn primary" data-dr="start"${this.tag ? ` data-tag="${this.tag}"` : ''}>Another ${SESSION}</button>
+        <button class="btn" data-dr="quit">Back to Drills</button>
+      </div>
+    </div>`;
+  }
+
+  private longHome(st: Store) {
+    const d = this.long;
+    if (!d) return '';
+    const pct = (k: number, n: number) => `${Math.round((k / n) * 100)}%`;
+    return `<section class="dr-sec dr-long">
+      <h3 class="dr-h dr-part">Long term <span class="dr-part-sub">one indicator at a time, no clock</span> ${xpIcon('drills-long', LONG_NOTE)}</h3>
+      ${xpBlock('drills-long', LONG_NOTE)}
+      <div class="dl-lenses">${(Object.keys(LENSES) as Lens[])
+        .map((l) => {
+          const log = (st.long ?? []).filter((x) => x.lens === l);
+          const n = log.length;
+          const first = !(st.seen ?? []).includes(l);
+          return `<button class="dl-lens" data-dr="long" data-lens="${l}">
+            <span class="dl-lens-name">${LENSES[l].name}</span>
+            <span class="dl-lens-sub">${LENSES[l].short}</span>
+            ${
+              n >= 3
+                ? `<span class="dl-scores"><span><b>${pct(log.filter((x) => x.read).length, n)}</b> your read</span><span><b>${pct(log.reduce((s, x) => s + +x.call, 0), n)}</b> your call</span><span><b>${pct(log.filter((x) => x.signal).length, n)}</b> signal alone</span></span>`
+                : `<span class="dl-lens-go">${first ? 'Starts with 3 worked examples' : `${n}/3 answered`} →</span>`
+            }
+          </button>`;
+        })
+        .join('')}</div>
+      <button class="btn" data-dr="long">Mixed: all four lenses</button>
+    </section>`;
+  }
+
+  private startLong(lens: Lens | null) {
+    if (!this.long) return;
+    this.lens = lens;
+    this.lsession = buildLong(this.long, load(), lens);
+    this.lk = 0;
+    this.lresults = [];
+    if (!this.lsession.length) return this.home();
+    this.longCard();
+  }
+
+  private longCard() {
+    const d = this.long!;
+    const c = this.lsession[this.lk];
+    const L = LENSES[c.lens];
+    const p = load().cards[c.id];
+    this.stop();
+    this.lstep = 'read';
+    this.lread = false;
+    const chip = c.learn ? 'Worked example' : p ? `Review · box ${Math.min(p.box + 1, 5)}` : 'Real chart';
+    this.root.innerHTML = `<div class="dr-inner dl-play">
+      <div class="dr-top">
+        <button class="link-btn" data-dr="quit">← Drills</button>
+        <span class="dr-dots">${this.lsession.map((x, i) => `<i class="${i < this.lk ? (x.learn ? 'learn' : verdictClass(this.lresults.find((r) => r.c === x)?.call ?? 0)) : i === this.lk ? 'now' : ''}"></i>`).join('')}</span>
+      </div>
+      <div class="dl-card${c.learn ? ' learn' : ''}">
+        <div class="dr-row"><span class="dr-k">Long term · ${L.name} · ${this.lk + 1} of ${this.lsession.length}</span><span class="dr-src${c.learn ? ' daily' : ''}">${chip}</span></div>
+        <p class="dl-q"></p>
+        <div class="dl-chart"></div>
+        ${xpBlock('drills-drag', 'Drag the chart sideways to look further back: earlier highs and lows are often where price turns again. Pinch or scroll to zoom.')}
+        <div class="dl-act"></div>
+      </div>
+    </div>`;
+    this.lchart = new LongChart(this.root.querySelector<HTMLElement>('.dl-chart')!, c, d.show);
+    const q = this.root.querySelector<HTMLElement>('.dl-q')!;
+    const act = this.root.querySelector<HTMLElement>('.dl-act')!;
+    if (c.learn) {
+      this.lchart.mark(c.at, 'signal', 'signal');
+      q.textContent = `Here, ${SIGNAL_TEXT[c.key]}.`;
+      act.innerHTML = `${(load().seen ?? []).includes(c.lens) || this.lsession.indexOf(c) > 0 ? '' : `<p class="dl-about">${L.about}</p>`}
+        <button class="btn primary" data-dr="l-show">Show what happened</button>`;
+      return;
+    }
+    if (L.tap) {
+      q.textContent = L.tap;
+      act.innerHTML = `<p class="muted small dl-tip">Tap the chart on that day. <button class="link-btn" data-dr="l-skip">I can’t find it</button></p>`;
+      this.lchart.onTap = (i) => this.lstep === 'read' && this.longRead(Math.abs(i - c.at) <= 1, i);
+    } else {
+      q.textContent = L.ask;
+      act.innerHTML = `<div class="dr-ans two"><button data-dr="l-read" data-a="1"><span>▲</span> Bullish</button><button data-dr="l-read" data-a="-1"><span>▼</span> Bearish</button></div>`;
+    }
+  }
+
+  /** Step one: did you read the signal? Then the call. */
+  private longRead(ok: boolean, tapped?: number) {
+    const d = this.long!;
+    const c = this.lsession[this.lk];
+    this.lstep = 'call';
+    this.lread = ok;
+    if (tapped != null && !ok) this.lchart!.mark(tapped, 'tap', 'you');
+    this.lchart!.mark(c.at, 'signal', 'signal');
+    const band = longCut(d, c.a).toFixed(1);
+    this.root.querySelector('.dl-q')!.textContent = `Over the next ${c.a} days: up, down or sideways (±${band}%)?`;
+    this.root.querySelector('.dl-act')!.innerHTML = `<p class="dl-read ${ok ? 'ok' : 'miss'}">${ok ? 'Right: ' : 'Not quite. The gold arrow marks it: '}${SIGNAL_TEXT[c.key]}.</p>
+      <div class="dr-ans"><button data-dr="l-call" data-a="1"><span>▲</span> Up</button><button data-dr="l-call" data-a="0"><span>→</span> Sideways</button><button data-dr="l-call" data-a="-1"><span>▼</span> Down</button></div>`;
+  }
+
+  /** Step two: the call, then the hidden days play out. */
+  private longCall(a: Ans | null) {
+    const d = this.long!;
+    const c = this.lsession[this.lk];
+    this.lstep = 'done';
+    const out = answer(c.b, d.show, c.a, longCut(d, c.a));
+    const cr = credit(c.b, d.show, c.a, a, (h) => longCut(d, h));
+    const worked = out.ans === c.dir;
+    const act = this.root.querySelector<HTMLElement>('.dl-act')!;
+    act.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
+    act.querySelector(`[data-a="${a}"]`)?.classList.add('picked');
+    let box = -1;
+    if (!c.learn) {
+      const st = load();
+      st.long = [...(st.long ?? []), { at: Date.now(), lens: c.lens, read: this.lread, call: cr.pts, signal: worked }];
+      save(st);
+      box = record(st, c, cr.pts);
+      this.lresults.push({ c, read: this.lread, call: cr.pts });
+    }
+    this.lchart!.reveal(c.a, () => {
+      const r = d.rates[c.key];
+      const moved = out.ans === 0 ? `It moved only ${signed(out.move)} in ${c.a} days: sideways.` : `It ${out.move >= 0 ? 'rose' : 'fell'} ${Math.abs(out.move).toFixed(1)}% in ${c.a} days, to the ${out.move >= 0 ? 'highest' : 'lowest'} close of that move.`;
+      act.innerHTML = `<div class="dr-row"><span class="dr-k">The real next ${c.a} days</span>${c.learn ? '' : `<span class="dr-verdict ${verdictClass(cr.pts)}">${VERDICT[cr.pts]}</span>`}</div>
+        <p class="dr-said">${c.learn ? '' : `You said <b>${word(a)}</b>. `}${moved}${cr.late ? ` ${lateWhy(a!, cr.late, cr.move!)}` : ''}</p>
+        <p class="dr-pattern">The signal said <b>${c.dir > 0 ? 'up' : 'down'}</b>: ${worked ? 'this time it worked.' : 'this time it didn’t.'}${
+          r ? ` <span class="muted">Across ${r.n.toLocaleString('en-US')} real cases where ${SIGNAL_TEXT[c.key].split(':')[0]}, it beat ${d.band}% its way over ${d.ahead} days ${Math.round((r.worked / r.n) * 100)}% of the time (${Math.round((r.up / r.n) * 100)}% rose, ${Math.round((r.side / r.n) * 100)}% sideways, ${Math.round((r.down / r.n) * 100)}% fell).</span>` : ''
+        }</p>
+        <p class="dr-reveal">This was <b>${esc(c.name)} · ${month(c.end)}</b></p>
+        ${box >= 0 ? `<div class="dr-row dr-back"><span class="dr-k">Comes back</span><span class="dr-when">${WAIT_TEXT[box]} ${boxes(box)}</span></div>` : ''}
+        <button class="btn primary dr-next" data-dr="l-next">${this.lk + 1 < this.lsession.length ? 'Next card' : 'See how you did'}</button>`;
+      if (cr.late) this.lchart?.mark(d.show + c.a + cr.late - 1, 'late', `+${cr.late}d`);
+      act.querySelector<HTMLElement>('.dr-next')?.focus({ preventScroll: true });
+    });
+  }
+
+  private longNext() {
+    const c = this.lsession[this.lk];
+    if (c.learn && !this.lsession[this.lk + 1]?.learn) {
+      const st = load();
+      st.seen = [...new Set([...(st.seen ?? []), c.lens])];
+      save(st);
+    }
+    if (++this.lk < this.lsession.length) return this.longCard();
+    this.stop();
+    const n = this.lresults.length;
+    const call = this.lresults.reduce((s, r) => s + r.call, 0);
+    const read = this.lresults.filter((r) => r.read).length;
+    this.lsession = [];
+    this.root.innerHTML = `<div class="dr-inner dr-done">
+      <p class="dr-k">Session done${this.lens ? ` · ${LENSES[this.lens].name}` : ''}</p>
+      ${
+        n
+          ? `<p class="dr-score"><span>${score(call)}</span> of ${n}</p><p class="muted">calls right · you read the signal right ${read} of ${n} times</p>
+      <div class="dr-strip">${this.lresults.map((r, i) => `<i style="--n:${i}" class="${verdictClass(r.call)}"></i>`).join('')}</div>`
+          : '<p>Worked examples done. The next session is the real test.</p>'
+      }
+      <div class="dr-start">
+        <button class="btn primary" data-dr="long"${this.lens ? ` data-lens="${this.lens}"` : ''}>Another round</button>
         <button class="btn" data-dr="quit">Back to Drills</button>
       </div>
     </div>`;
@@ -420,11 +654,32 @@ export class DrillsView {
         return this.summary();
       case 'quit':
         return this.home();
+      case 'long':
+        return this.startLong((el.dataset.lens as Lens) ?? null);
+      case 'l-read':
+        return this.longRead(+el.dataset.a! === this.lsession[this.lk].dir);
+      case 'l-skip':
+        return this.longRead(false);
+      case 'l-call':
+        return this.lstep === 'call' && this.longCall(+el.dataset.a! as Ans);
+      case 'l-show':
+        return this.longCall(null);
+      case 'l-next':
+        return this.longNext();
     }
   }
 
   private onKey(e: KeyboardEvent) {
-    if (this.root.hidden || !this.session.length || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (this.root.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (this.lsession.length && this.lstep === 'call') {
+      const a = ({ ArrowUp: 1, ArrowRight: 0, ArrowDown: -1 } as Record<string, Ans>)[e.key];
+      if (a !== undefined) {
+        e.preventDefault();
+        this.longCall(a);
+      }
+      return;
+    }
+    if (!this.session.length) return;
     if (!this.answered) {
       const a = ({ ArrowUp: 1, ArrowRight: 0, ArrowDown: -1 } as Record<string, Ans>)[e.key];
       if (a !== undefined) {

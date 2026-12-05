@@ -5814,3 +5814,186 @@ body.touring {
     display: none;
   }
 }
+.dr-chart.revealed .dr-bar.post,
+.dr-line.post {
+  opacity: 0.28;
+}
+.dr-line.post {
+  stroke: var(--ink-3);
+  stroke-dasharray: 3 3;
+}
+.dr-exit {
+  stroke: var(--ink-3);
+  stroke-dasharray: 2 4;
+  vector-effect: non-scaling-stroke;
+}
+.dr-exit-t {
+  font: 10px var(--mono);
+  fill: var(--ink-3);
+}
+
+/* Drills: half credit, for a call that came true on a ghost day after the exit */
+.dr-dots i.half,
+.dr-strip i.half {
+  background: linear-gradient(90deg, var(--up) 50%, var(--hair) 50%);
+}
+.dr-flip.half .dr-face.back {
+  border-color: color-mix(in srgb, var(--gold) 60%, transparent);
+}
+.dr-verdict.half {
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+}
+.dr-late {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.92rem;
+  color: var(--gold);
+}
+.dr-late-l {
+  stroke: var(--gold);
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
+}
+.dr-late-t {
+  font: 10px var(--mono);
+  fill: var(--gold);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dr-late-l,
+  .dr-late-t {
+    animation: drRise 0.5s 0.9s both;
+  }
+}
+
+/* Drills: long term */
+.dr-part {
+  margin-top: 1.6rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--hair);
+}
+.dr-part-sub {
+  font: 0.78rem var(--mono);
+  letter-spacing: 0;
+  color: var(--ink-3);
+  text-transform: none;
+}
+.dl-lenses {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.8rem;
+}
+.dl-lens {
+  display: grid;
+  gap: 0.3rem;
+  align-content: start;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.dl-lens:hover {
+  border-color: var(--gold);
+  transform: translateY(-2px);
+}
+.dl-lens-name {
+  font-family: 'Alegreya Sans SC', sans-serif;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+}
+.dl-lens-sub {
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+.dl-lens-go {
+  font: 0.75rem var(--mono);
+  color: var(--gold);
+}
+.dl-scores {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+  font: 0.68rem var(--mono);
+  color: var(--ink-3);
+}
+.dl-scores b {
+  display: block;
+  font-size: 1rem;
+  color: var(--ink);
+}
+.dl-scores span:last-child b {
+  color: var(--ink-2);
+}
+.dl-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1rem 1.1rem 1.1rem;
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  background: var(--card);
+}
+.dl-card.learn {
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+}
+.dl-q {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.dl-chart {
+  display: grid;
+  gap: 2px;
+  touch-action: pan-y;
+}
+.dl-main {
+  height: 300px;
+}
+.dl-sub {
+  height: 90px;
+}
+.dl-act {
+  display: grid;
+  gap: 0.6rem;
+}
+.dl-about,
+.dl-tip,
+.dl-read {
+  margin: 0;
+}
+.dl-about {
+  font-size: 0.92rem;
+  color: var(--ink-2);
+}
+.dl-read {
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--up);
+}
+.dl-read.miss {
+  border-left-color: var(--down);
+}
+.dr-ans.two {
+  grid-template-columns: repeat(2, 1fr);
+}
+.dr-dots i.learn {
+  background: var(--gold);
+  opacity: 0.5;
+}
+@media (max-width: 420px) {
+  .dl-lenses {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .dl-main {
+    height: 240px;
+  }
+  .dl-scores {
+    font-size: 0.62rem;
+  }
+}

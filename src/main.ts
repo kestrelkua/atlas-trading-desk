@@ -1382,7 +1382,7 @@ function setSpeed(x: number) {
 }
 
 document.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement).matches('input, textarea, select') || e.metaKey || e.ctrlKey) return;
+  if ((e.target as Element).matches?.('input, textarea, select') || e.metaKey || e.ctrlKey) return;
   if ($('#view-sim').hidden) return;
   const k = e.key.toLowerCase();
   if (k === ' ') {
