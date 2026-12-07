@@ -43,6 +43,9 @@ export interface Idea {
     /** Closes from a few days before the call to the exit, for the little chart. */
     path: number[];
     lead: number;
+    /** Up to 40 closes up to the call and the window after it, so a wrong call can come back as a drill. */
+    drill?: number[];
+    drillAt?: number;
   };
   /** The graded card has been turned over on Home. */
   seen?: boolean;
@@ -160,6 +163,8 @@ export async function refreshLogbook(): Promise<number> {
       right: ret * i.dir > 0,
       path: s.slice(k - lead, x + 1).map((v) => v ?? entry),
       lead,
+      drill: s.slice(Math.max(0, k - 39), x + 1).map((v) => v ?? entry),
+      drillAt: Math.min(39, k),
     };
     n++;
   }

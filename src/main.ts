@@ -13,6 +13,7 @@ import { Replay } from './replay';
 import { SKILLS, scoreRound } from './skills';
 import { TUTORIAL_CHART, TUTORIAL_NEWS_BAR, Tutorial, tutorialResult } from './tutorial';
 import { WarRoom } from './war';
+import { DrillsView } from './drills';
 import { wireExplain } from './explain';
 import { homeFlip, markSeen, openLogbook, refreshLogbook, wireHomeFlip } from './logbook';
 import { DailyView, dailyLabel, dailyPlays, dailyResult, loadDailyGame } from './daily';
@@ -69,6 +70,7 @@ const chart = new ChartView($('#chart-main'), $('#chart-macd'));
 const war = new WarRoom();
 const daily = new DailyView($('#view-daily'));
 const room = new ChartRoomView($('#view-room'));
+const drills = new DrillsView($('#view-drills'));
 
 const tutorial = new Tutorial({
   resume: () => {
@@ -938,6 +940,7 @@ const GROUPS: Record<string, { view: string; name: string }[]> = {
   practice: [
     { view: 'sim', name: 'Simulator' },
     { view: 'war', name: 'War Room' },
+    { view: 'drills', name: 'Drills' },
   ],
   learn: [
     { view: 'lessons', name: 'Lessons & Progress' },
@@ -987,7 +990,7 @@ function showView(view: string) {
   document.body.dataset.view = view;
   rememberRoom(view);
   renderNav(view);
-  for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons', 'logbook']) $(`#view-${v}`).hidden = v !== view;
+  for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons', 'logbook', 'drills']) $(`#view-${v}`).hidden = v !== view;
   if (view !== 'sim' && state.phase === 'playing') togglePlay();
   if (view !== 'sim') saveSim();
   if (view !== 'war') war.pause();
@@ -996,6 +999,8 @@ function showView(view: string) {
   if (view !== 'room') room.pause();
   if (view === 'room') room.open();
   if (view === 'lessons') renderLessons();
+  if (view !== 'drills') drills.pause();
+  if (view === 'drills') drills.open();
   if (view === 'logbook') {
     markSeen();
     openLogbook($('#view-logbook'));
@@ -1377,7 +1382,7 @@ function setSpeed(x: number) {
 }
 
 document.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement).matches('input, textarea, select') || e.metaKey || e.ctrlKey) return;
+  if ((e.target as Element).matches?.('input, textarea, select') || e.metaKey || e.ctrlKey) return;
   if ($('#view-sim').hidden) return;
   const k = e.key.toLowerCase();
   if (k === ' ') {
