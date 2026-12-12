@@ -1,3 +1,4 @@
+import { YOU_TK } from './you';
 import type { Account, Trade } from './account';
 import { tagById, TAGS } from './context';
 import { MODES } from './data';
@@ -382,7 +383,7 @@ export function lessonsView(p: Profile, rec: Recommendation | null) {
         const r = p.ratings[sk.id];
         const tr = skillTrend(p, sk.id);
         const arrow = tr === null ? '' : tr > 3 ? `<span class="up">▲ ${tr}</span>` : tr < -3 ? `<span class="down">▼ ${-tr}</span>` : '<span class="muted">steady</span>';
-        return `<div class="skill-row"><span title="${esc(sk.blurb)}">${sk.name}</span>
+        return `<div class="skill-row"><button class="skill-link" data-you-open="sim/${sk.id}" title="${esc(sk.blurb)} · open $${YOU_TK.sim[sk.id]} in $YOU">${sk.name}</button>
           <div class="meter">${r !== null ? `<span style="width:${r}%"></span>` : ''}</div>
           <span class="num">${r ?? '<span class="muted">n/a</span>'} ${arrow}</span></div>`;
       }).join('')}
@@ -430,7 +431,7 @@ export function warLessonsView(p: WarProfile) {
           <h4>Skills</h4>
           ${WAR_SKILLS.map((k) => {
             const r = p.ratings[k.id];
-            return `<div class="skill-row"><span title="${esc(k.blurb)}">${k.name}</span><div class="meter">${r !== null ? `<span style="width:${r}%"></span>` : ''}</div><span class="num">${r ?? '<span class="muted">n/a</span>'}</span></div>`;
+            return `<div class="skill-row"><button class="skill-link" data-you-open="war/${k.id}" title="${esc(k.blurb)} · open $${YOU_TK.war[k.id]} in $YOU">${k.name}</button><div class="meter">${r !== null ? `<span style="width:${r}%"></span>` : ''}</div><span class="num">${r ?? '<span class="muted">n/a</span>'}</span></div>`;
           }).join('')}
           <p class="hint">Separate from your Simulator rank for now. Each crisis updates them as a moving average.</p>
         </div>

@@ -714,9 +714,18 @@ function renderLevelBadge() {
 }
 
 function renderLessons() {
-  $('#view-lessons').innerHTML = '<div class="you-host"></div>' + ui.lessonsView(state.profile, recommend(state.profile)) + passportView(state.profile, loadWarProfile()) + ui.warLessonsView(loadWarProfile());
+  $('#view-lessons').innerHTML = ui.lessonsView(state.profile, recommend(state.profile)) + passportView(state.profile, loadWarProfile()) + ui.warLessonsView(loadWarProfile());
+}
+
+/** A drill session to start when Drills opens: $YOU's Practise this on one pattern or lens. */
+let drillWant: { tag?: string; lens?: string } | null = null;
+
+/** Where $YOU should open next time: a ticker someone tapped elsewhere (a Skills bar), else the top. */
+let youPath: string[] = [];
+function renderYou() {
   const demo = import.meta.env.DEV && new URLSearchParams(location.search).has('demo-you');
-  mountYou($('#view-lessons .you-host'), demo ? demoYear() : undefined);
+  mountYou($('#view-you'), demo ? demoYear() : undefined, youPath);
+  youPath = [];
 }
 
 let todayLoaded = false;
@@ -947,6 +956,7 @@ const GROUPS: Record<string, { view: string; name: string }[]> = {
   ],
   learn: [
     { view: 'lessons', name: 'Lessons & Progress' },
+    { view: 'you', name: '$YOU' },
     { view: 'logbook', name: 'Logbook' },
   ],
 };
@@ -993,7 +1003,7 @@ function showView(view: string) {
   document.body.dataset.view = view;
   rememberRoom(view);
   renderNav(view);
-  for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons', 'logbook', 'drills']) $(`#view-${v}`).hidden = v !== view;
+  for (const v of ['home', 'sim', 'war', 'room', 'daily', 'lessons', 'you', 'logbook', 'drills']) $(`#view-${v}`).hidden = v !== view;
   if (view !== 'sim' && state.phase === 'playing') togglePlay();
   if (view !== 'sim') saveSim();
   if (view !== 'war') war.pause();
@@ -1002,9 +1012,13 @@ function showView(view: string) {
   if (view !== 'room') room.pause();
   if (view === 'room') room.open();
   if (view === 'lessons') renderLessons();
+  if (view === 'you') renderYou();
   else unmountYou();
   if (view !== 'drills') drills.pause();
-  if (view === 'drills') drills.open();
+  if (view === 'drills') {
+    drills.open(drillWant ?? undefined);
+    drillWant = null;
+  }
   if (view === 'logbook') {
     markSeen();
     openLogbook($('#view-logbook'));
@@ -1238,6 +1252,17 @@ document.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   if (!target.closest('.cal-wrap') && !$('#cal-panel').hidden && !tutorial.active) toggleCalendar(false);
   const el = target.closest<HTMLElement>('[data-act]');
+  // A skill elsewhere in the app opens its own ticker in $YOU.
+  const dw = target.closest<HTMLElement>('[data-drill-tag], [data-drill-lens]');
+  if (dw) {
+    drillWant = { tag: dw.dataset.drillTag, lens: dw.dataset.drillLens };
+    return showView('drills');
+  }
+  const yo = target.closest<HTMLElement>('[data-you-open]');
+  if (yo) {
+    youPath = yo.dataset.youOpen!.split('/');
+    return showView('you');
+  }
   const nav = target.closest<HTMLElement>('.tabs button, .subtabs button, [data-go], button.brand');
   if (nav) {
     if (nav.dataset.group) return showView(roomFor(nav.dataset.group));

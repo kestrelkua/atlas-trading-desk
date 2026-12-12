@@ -6666,9 +6666,6 @@ body.touring {
   cursor: pointer;
   transition: border-color 0.15s;
 }
-.you-per b {
-  font-size: 0.9rem;
-}
 .you-per.on,
 .you-per:hover {
   border-color: var(--gold);
@@ -6977,12 +6974,27 @@ body.touring {
     padding: 0.35rem 0.5rem;
   }
 }
-.lessons .you-host {
-  grid-column: 1 / -1;
-  min-width: 0;
+.you-page {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+.skill-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline dotted var(--ink-3);
+  text-underline-offset: 3px;
+}
+.skill-link:hover {
+  color: var(--gold);
 }
 /* The dive zooms past its edges; keep that from widening the page. */
-.you-host {
+.you-page {
   overflow: clip;
   overflow-clip-margin: 4px;
 }
@@ -7161,9 +7173,41 @@ body.touring {
     padding: 0.7rem;
   }
 }
+.you-r-sec {
+  display: none;
+  font-size: 11px;
+  fill: var(--gold);
+  letter-spacing: 0.05em;
+}
+.you-r-pick {
+  min-height: 1.4em;
+  margin: 0.3rem 0 0;
+  font: 0.78rem var(--mono);
+  color: var(--ink-2);
+  text-align: center;
+}
+@media (max-width: 600px) {
+  .dense .you-r-spoke text {
+    display: none;
+  }
+  .dense .you-r-spoke.on text {
+    display: inline;
+    font-size: 12px;
+    fill: var(--gold);
+  }
+  .you-r-sec {
+    display: inline;
+  }
+  .you-r-spoke.on .you-r-dot {
+    r: 6px;
+  }
+}
 .you-r-arc {
   fill: none;
   stroke: var(--gold);
   stroke-width: 1.5;
   opacity: 0.55;
+}
+.you-practise {
+  margin-top: 0.7rem;
 }

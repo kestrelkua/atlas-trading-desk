@@ -112,6 +112,8 @@ const SECTORS: (Node & { kids: Node[] })[] = [
     ],
   },
 ];
+/** Each holding's ticker by sector, for links into $YOU from elsewhere. */
+export const YOU_TK: Record<string, Record<string, string>> = Object.fromEntries(SECTORS.map((s) => [s.key, Object.fromEntries(s.kids.map((k) => [k.key, k.tk]))]));
 const ROOT: Node = { key: '', tk: 'YOU', name: 'Everything you’ve practised' };
 const LEVEL = ['4° Index', '3° Sector', '2° Holding'];
 /** The radar measures each holding on its latest RADAR_N answers, and only once it has RADAR_MIN. */
@@ -191,7 +193,11 @@ function series(evs: Ev[]): Day[] {
 // ---------- The view ----------
 
 const NOTE =
-  '$YOU is everything you’ve practised in Atlas, drawn as a stock. Each day you play makes one candle. Every answer moves the price by how much it beat what guessing would get: drills against the deck’s guessing rate, Game of the Day and Logbook calls against a coin flip, and Simulator and War Room skills against your own rating going in, so those only lift you when you improve. Guessing stays flat at 100, so the price is the edge you’ve built. Like an index, it’s made of sectors and holdings, each with its own price: tap a tile to dive in, down to the answers themselves. Inside, the dashed line is the level above’s pace: where this one would be if each of its answers had earned that level’s average edge.';
+  '$YOU is everything you’ve practised in Atlas, drawn as a stock. Each day you play makes one candle. Every answer moves the price by how much it beat what guessing would get: drills against the deck’s guessing rate, Game of the Day and Logbook calls against a coin flip, and Simulator and War Room skills against your own rating going in, so those only lift you when you improve. Guessing stays flat at 100, so the price is the edge you’ve built. Like an index, it’s made of sectors and holdings, each with its own price: tap a tile to dive in, down to the answers themselves.';
+const PACE =
+  'The dashed line is the level above’s pace: where this ticker would be if each of its answers had earned that level’s average edge. Candles above it mean this is one of your strengths there; below it, one that holds the rest back. Raw prices wouldn’t compare: a holding with 100 answers can never move as far as a sector with 2,000.';
+const RADAR =
+  'Your current form in every holding at once. Each spoke is one holding; the further out its point, the more you beat guessing on your latest 40 answers there (for Simulator and War Room skills, the more your score beat 50). The dashed ring is guessing: points inside it are worse than a coin flip. The faint shape is where you stood 90 days ago, so growth shows as the shape pushing out. A holding needs 20 answers before it gets a point. Tap one to dive in.';
 
 const f1 = (x: number) => x.toFixed(1);
 const signed = (x: number, d = 1) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}`;
@@ -214,7 +220,9 @@ class YouView {
   constructor(
     private host: HTMLElement,
     private evs: Ev[],
+    start: string[] = [],
   ) {
+    this.at = start.filter((k, i) => (i === 0 ? SECTORS.some((s) => s.key === k) : true)).slice(0, 2);
     this.period = evs.length && Date.now() - evs[0].at > 120 * 864e5 ? 365 : null;
     host.onclick = (e) => this.onClick(e);
     this.render();
@@ -226,9 +234,22 @@ class YouView {
     return path.length === 1 ? s : (s.kids.find((k) => k.key === path[1]) ?? { key: path[1], tk: path[1].toUpperCase().slice(0, 4), name: path[1] });
   }
 
-  private evsOf(path: string[]) {
-    return this.evs.filter((e) => path.every((k, i) => e.path[i] === k));
+  /** Answers and candles per ticker never change while the page is open, so each is built once. */
+  private memo = new Map<string, { evs: Ev[]; days: Day[] }>();
+  private get(path: string[]) {
+    const key = path.join('/');
+    let m = this.memo.get(key);
+    if (!m) {
+      const evs = this.evs.filter((e) => path.every((k, i) => e.path[i] === k));
+      this.memo.set(key, (m = { evs, days: series(evs) }));
+    }
+    return m;
   }
+
+  private evsOf(path: string[]) {
+    return this.get(path).evs;
+  }
+
 
   /** Children of a node that have traded, with their return over the chosen period. */
   private kids(path: string[]) {
@@ -236,8 +257,7 @@ class YouView {
     const since = this.period ? Date.now() - this.period * 864e5 : 0;
     return list
       .map((k) => {
-        const evs = this.evsOf([...path, k.key]);
-        const d = series(evs);
+        const { evs, days: d } = this.get([...path, k.key]);
         const before = [...d].reverse().find((x) => Date.parse(`${x.day}T23:59:59`) < since);
         const from = before?.c ?? 100;
         const close = d.length ? d[d.length - 1].c : 100;
@@ -259,16 +279,19 @@ class YouView {
       return;
     }
     const node = this.node(path);
-    const evs = this.evsOf(path);
-    const days = series(evs);
+    const { evs, days } = this.get(path);
     const last = days[days.length - 1];
     const close = last.c;
     const since = this.period ? dayOf(Date.now() - this.period * 864e5) : null;
     const start = since ? ([...days].reverse().find((d) => d.day < since)?.c ?? 100) : 100;
     const ret = { abs: close - start, pct: ((close - start) / start) * 100 };
     const ath = days.reduce((b, d) => (d.c > b.c ? d : b), days[0]);
-    const hit = evs.reduce((a, e) => a + e.pts, 0) / evs.length;
-    const base = evs.reduce((a, e) => a + e.base, 0) / evs.length;
+    // Everything but the all-time high follows the period buttons, like the tiles below.
+    const inP = since ? evs.filter((e) => dayOf(e.at) >= since) : evs;
+    const daysP = since ? days.filter((d) => d.day >= since).length : days.length;
+    const hit = inP.length ? inP.reduce((a, e) => a + e.pts, 0) / inP.length : null;
+    const base = inP.length ? inP.reduce((a, e) => a + e.base, 0) / inP.length : null;
+    const per = this.period ? PERIODS.find((p) => p[1] === this.period)![0] : 'all time';
     const kids = this.kids(path);
     const crumbs = [ROOT, ...path.map((_, i) => this.node(path.slice(0, i + 1)))];
     const leaf = path.length === 2;
@@ -287,16 +310,18 @@ class YouView {
             <span class="you-ch ${ret.abs >= 0 ? 'up' : 'down'}">${signed(ret.abs)} (${signed(ret.pct, 2)}%) ${this.period ? PERIODS.find((p) => p[1] === this.period)![0] : 'all time'}</span>
           </div>
           <p class="you-sub">${last.day === dayOf(Date.now()) ? 'Traded today' : `Last traded ${nice(last.day, { month: 'short', day: 'numeric' })}`}${path.length ? ` · ${(this.node(path.slice(0, 1)) as Node).about}` : ''}</p>
+          ${leaf ? this.practise(path) : ''}
         </div>
         <dl class="you-stats">
           <div><dt>All-time high</dt><dd>${f1(ath.c)} <small>${nice(ath.day, { month: 'short', day: 'numeric' })}</small></dd></div>
-          <div><dt>${skills ? 'Avg score' : 'Hit rate'}</dt><dd>${Math.round(hit * 100)}${skills ? '' : '%'} <small>vs ${Math.round(base * 100)}${skills ? ' rating' : '%'}</small></dd></div>
-          <div><dt>Days traded</dt><dd>${days.length}</dd></div>
+          <div><dt>${skills ? 'Avg score' : 'Hit rate'} · ${per}</dt><dd>${hit == null ? '<span class="muted">no answers</span>' : `${Math.round(hit * 100)}${skills ? '' : '%'} <small>vs ${Math.round(base! * 100)}${skills ? ' rating' : '%'}</small>`}</dd></div>
+          <div><dt>Days traded · ${per}</dt><dd>${daysP}</dd></div>
           <div><dt>${leaf ? (skills ? 'Rounds' : 'Answers') : path.length ? 'Holdings' : 'Sectors'}</dt><dd>${leaf ? evs.length.toLocaleString('en-US') : `${kids.length} <small>${evs.length.toLocaleString('en-US')} answers</small>`}</dd></div>
         </dl>
       </header>
       ${path.length ? '' : xpBlock('you', NOTE)}
-      <div class="you-perf">${PERIODS.map(([k, n]) => `<button class="you-per${n === this.period ? ' on' : ''}" data-you-range="${n ?? 'all'}">${k}</button>`).join('')}${path.length ? `<span class="you-vs"><i></i>$${crumbs[crumbs.length - 2].tk}’s pace</span>` : ''}</div>
+      <div class="you-perf">${PERIODS.map(([k, n]) => `<button class="you-per${n === this.period ? ' on' : ''}" data-you-range="${n ?? 'all'}">${k}</button>`).join('')}${path.length ? `<span class="you-vs"><i></i>$${crumbs[crumbs.length - 2].tk}’s pace ${xpIcon('you-pace', PACE)}</span>` : ''}</div>
+      ${path.length ? xpBlock('you-pace', PACE) : ''}
       <div class="you-chart"><span class="ds-corner tl"></span><span class="ds-corner tr"></span><span class="ds-corner bl"></span><span class="ds-corner br"></span><div class="you-plot"></div></div>
       <p class="you-day" aria-live="polite">Tap a day to see what moved it.</p>
       ${path.length < 2 ? this.radar(path) : ''}
@@ -351,11 +376,11 @@ class YouView {
     const best = [...ready].sort((a, b) => b.cur! - a.cur!);
     const grew = ready.filter((x) => x.old != null).sort((a, b) => b.cur! - b.old! - (a.cur! - a.old!));
     const chip = (x: (typeof ready)[0], v: string) => `<button class="you-rchip" data-you-path="${x.sec.key}/${x.k.key}"><b>$${x.k.tk}</b> ${x.k.name} <span class="${v.startsWith('−') ? 'down' : 'up'}">${v}</span></button>`;
-    const unit = (_x: (typeof ready)[0]) => ' pts';
     return `<div class="you-radar">
       <div class="you-radar-plot">
-        <p class="dr-k">Skill shape · latest ${N} answers per holding</p>
-        <svg viewBox="-190 -170 380 340" role="img" aria-label="Radar of your edge over guessing in each holding">
+        <p class="dr-k">Skill shape · current form, latest ${N} answers per holding ${xpIcon('you-radar', RADAR)}</p>
+        ${xpBlock('you-radar', RADAR)}
+        <svg class="${path.length ? '' : 'dense'}" viewBox="-190 -170 380 340" role="img" aria-label="Radar of your edge over guessing in each holding">
           <g class="you-r-grid">${rings}${spokes.map((x, i) => `<line x2="${xy(i, R).split(',')[0]}" y2="${xy(i, R).split(',')[1]}" class="${x.cur == null ? 'thin' : ''}"/>`).join('')}</g>
           <text class="you-r-ring" x="3" y="${(-r(0) - 3).toFixed(1)}">guessing</text>
           <text class="you-r-ring" x="3" y="${(-r(0.5) - 3).toFixed(1)}">+50</text>
@@ -373,11 +398,12 @@ class YouView {
             })
             .join('')}
         </svg>
-        <p class="you-legend"><i class="sw-shape"></i>now <i class="sw-ghost"></i>90 days ago · dashed ring is guessing · distance is points over it · dim spokes need ${MIN} answers</p>
+        <p class="you-r-pick" aria-live="polite"></p>
+        <p class="you-legend"><i class="sw-shape"></i>now <i class="sw-ghost"></i>90 days ago · dashed ring is guessing · distance is points over it${spokes.some((x) => scored(x.sec.key)) ? ' (for Simulator and War Room skills, over a score of 50: how good, not how improved)' : ''} · dim spokes need ${MIN} answers</p>
       </div>
       <div class="you-radar-side">
-        <p class="dr-k">Strongest</p>${best.slice(0, 2).map((x) => chip(x, pct(x.cur!) + unit(x))).join('')}
-        <p class="dr-k">Weakest</p>${best.slice(-2).reverse().map((x) => chip(x, pct(x.cur!) + unit(x))).join('')}
+        <p class="dr-k">Strongest</p>${best.slice(0, 2).map((x) => chip(x, `${pct(x.cur!)} pts`)).join('')}
+        <p class="dr-k">Weakest</p>${best.slice(-2).reverse().map((x) => chip(x, `${pct(x.cur!)} pts`)).join('')}
         ${grew.length ? `<p class="dr-k">Grew most in 90 days</p>${grew.slice(0, 2).map((x) => chip(x, `${pct(x.cur! - x.old!)} pts`)).join('')}` : ''}
       </div>
     </div>`;
@@ -391,10 +417,25 @@ class YouView {
       while (j + 1 < n && secs[j + 1].key === secs[i].key) j++;
       const a0 = i * step - Math.PI / 2 - step / 2 + 0.04, a1 = j * step - Math.PI / 2 + step / 2 - 0.04;
       const p = (a: number, r: number) => `${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)}`;
-      out.push(`<path class="you-r-arc" d="M${p(a0, rad)} A${rad},${rad} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1, rad)}"/>`);
+      const mid = (a0 + a1) / 2, [tx, ty] = p(mid, rad + 14).split(',').map(Number);
+      const anchor = Math.abs(tx) < 10 ? 'middle' : tx > 0 ? 'start' : 'end';
+      out.push(`<path class="you-r-arc" d="M${p(a0, rad)} A${rad},${rad} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1, rad)}"/><text class="you-r-sec" x="${tx}" y="${ty + 4}" text-anchor="${anchor}">$${(secs[i] as Node).tk}</text>`);
       i = j + 1;
     }
     return out.join('');
+  }
+
+  /** A way to go and practise the holding you're looking at. */
+  private practise(path: string[]) {
+    const [sec, key] = path;
+    const name = this.node(path).name;
+    const lens = ['candles', 'sma', 'bb', 'macd'].includes(key);
+    const btn = (attrs: string, label: string) => `<button class="btn you-practise" ${attrs}>${label} →</button>`;
+    if (sec === 'drills') return lens ? btn(`data-drill-lens="${key}"`, `Practise the ${name.replace(' lens', '')} lens`) : btn(`data-drill-tag="${key}"`, `Practise ${name.toLowerCase()}`);
+    if (sec === 'daily') return btn('data-go="daily"', 'Play the Game of the Day');
+    if (sec === 'logbook') return btn('data-go="logbook"', 'Open the Logbook');
+    if (sec === 'sim') return btn('data-go="sim"', `Play a Simulator round for ${name}`);
+    return btn('data-go="war"', `Play a War Room crisis for ${name}`);
   }
 
   /** The deepest level, 1°: the answers themselves, newest first. */
@@ -494,6 +535,14 @@ class YouView {
     const range = t.closest<HTMLElement>('[data-you-range]');
     const jump = t.closest<HTMLElement>('[data-you-path]');
     if (jump) {
+      // On touch screens a point's label is hidden, so the first tap says what it is; the second dives in.
+      if (jump.matches('.you-r-spoke') && matchMedia('(hover: none)').matches && !jump.classList.contains('on')) {
+        this.host.querySelectorAll('.you-r-spoke.on').forEach((x) => x.classList.remove('on'));
+        jump.classList.add('on');
+        const pick = this.host.querySelector<HTMLElement>('.you-r-pick');
+        if (pick) pick.textContent = `${jump.querySelector('title')?.textContent ?? ''} · tap again to open`;
+        return;
+      }
       this.at = jump.dataset.youPath!.split('/');
       this.transition('in', jump);
     } else if (go) {
@@ -541,9 +590,9 @@ class YouView {
 let view: YouView | null = null;
 
 /** Puts $YOU at the top of a page. Call again to redraw; it cleans up the last chart. */
-export function mountYou(host: HTMLElement, evs: Ev[] = ledger()) {
+export function mountYou(host: HTMLElement, evs: Ev[] = ledger(), start: string[] = []) {
   view?.dispose();
-  view = new YouView(host, evs);
+  view = new YouView(host, evs, start);
 }
 
 /** Stops the chart when leaving the page. */

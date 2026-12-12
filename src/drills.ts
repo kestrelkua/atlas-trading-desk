@@ -325,7 +325,8 @@ export class DrillsView {
     document.addEventListener('visibilitychange', () => (this.last = performance.now()));
   }
 
-  async open() {
+  /** Opens Drills; `want` starts a session on one pattern or lens right away (from $YOU's Practise this). */
+  async open(want?: { tag?: string; lens?: string }) {
     this.stop();
     this.session = [];
     this.root.innerHTML = '<div class="dr-inner"><p class="muted dr-loading">Shuffling the deck…</p></div>';
@@ -340,6 +341,8 @@ export class DrillsView {
     st.guess = { short: this.guess / 100, long: this.lguess / 100 };
     save(st);
     this.home();
+    if (want?.tag && want.tag in TAGS) this.start(want.tag as Tag);
+    else if (want?.lens && want.lens in LENSES) this.startLong(want.lens as Lens);
   }
 
   pause() {
