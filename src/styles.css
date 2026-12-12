@@ -6699,59 +6699,249 @@ body.touring {
 .you-day small {
   color: var(--ink-3);
 }
-.you-attr {
-  display: grid;
-  gap: 0.35rem;
-}
-.you-attr-row {
-  display: grid;
-  grid-template-columns: minmax(0, 15rem) 1fr 4rem;
-  align-items: center;
-  gap: 0.8rem;
-  font-family: var(--mono);
-  font-size: 0.85rem;
-}
-.you-attr-name {
-  display: grid;
-  font-family: inherit;
-}
-.you-attr-name small {
-  font-size: 0.66rem;
-  color: var(--ink-3);
-}
-.you-attr-bar {
-  position: relative;
-  height: 12px;
-  background: linear-gradient(var(--rule), var(--rule)) 50% 0 / 1px 100% no-repeat;
-}
-.you-attr-bar i {
-  position: absolute;
-  top: 1px;
-  bottom: 1px;
-  width: var(--w);
-  border-radius: 1px;
-}
-.you-attr-bar i.up {
-  left: 50%;
-  background: var(--up);
-}
-.you-attr-bar i.down {
-  right: 50%;
-  background: var(--down);
-}
-.you-attr-row b {
-  text-align: right;
-}
 .you-empty .you-px {
   color: var(--ink-3);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .you-attr-bar i {
-    animation: obFill 0.8s cubic-bezier(0.2, 0.9, 0.3, 1) both;
-    animation-delay: calc(var(--i) * 80ms + 200ms);
+.you-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font: 0.78rem var(--mono);
+  color: var(--ink-3);
+}
+.you-crumbs button {
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.you-crumbs button:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.you-crumbs b {
+  color: var(--gold);
+  letter-spacing: 0.04em;
+}
+.you-level {
+  margin-left: auto;
+  padding: 0.1rem 0.5rem;
+  border: 1px dashed var(--rule);
+  border-radius: 99px;
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.you-sub {
+  margin: 0.3rem 0 0;
+  font: 0.75rem var(--mono);
+  color: var(--ink-3);
+}
+.you-vs {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  font: 0.7rem var(--mono);
+  color: var(--ink-3);
+}
+.you-vs i {
+  width: 1.4rem;
+  border-top: 1px dashed var(--plum);
+}
+.you-map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.3rem 1rem;
+  flex-wrap: wrap;
+  margin-top: 0.6rem;
+}
+.you-map-head .dr-k {
+  margin: 0;
+}
+.you-legend {
+  margin: 0;
+  font: 0.68rem var(--mono);
+  color: var(--ink-3);
+}
+.you-map {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-flow: dense;
+  gap: 4px;
+}
+.you-tile {
+  --c: var(--ink-3);
+  position: relative;
+  display: grid;
+  align-content: space-between;
+  gap: 0.15rem;
+  min-height: 5.4rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--c) 45%, var(--hair));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--c) calc(6% + var(--k) * 26%), var(--card));
+  color: var(--ink);
+  font-family: var(--mono);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.you-tile.up {
+  --c: var(--up);
+}
+.you-tile.down {
+  --c: var(--down);
+}
+.you-tile[data-g='1'] {
+  grid-column: span 1;
+}
+.you-tile[data-g='2'] {
+  grid-column: span 2;
+}
+.you-tile[data-g='3'] {
+  grid-column: span 3;
+  grid-row: span 2;
+}
+/* Wireframe corners and a scan line: it reads as a target you can enter. */
+.you-tile::before,
+.you-tile::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--c);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.you-tile::before {
+  top: 3px;
+  left: 3px;
+  border-width: 1px 0 0 1px;
+}
+.you-tile::after {
+  right: 3px;
+  bottom: 3px;
+  border-width: 0 1px 1px 0;
+}
+.you-tile:hover,
+.you-tile:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--c);
+}
+.you-tile:hover::before,
+.you-tile:hover::after,
+.you-tile:focus-visible::before,
+.you-tile:focus-visible::after {
+  opacity: 1;
+}
+.you-tile-tk {
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--gold);
+}
+.you-tile[data-g='3'] .you-tile-tk {
+  font-size: 1.3rem;
+}
+.you-tile-name {
+  font-size: 0.72rem;
+  color: var(--ink-2);
+}
+.you-tile-px {
+  font-size: 0.95rem;
+}
+.you-tile[data-g='3'] .you-tile-px {
+  font-size: 1.5rem;
+}
+.you-tile-px b {
+  font-size: 0.75rem;
+  color: var(--c);
+}
+.you-tile-sub {
+  font-size: 0.64rem;
+  color: var(--ink-3);
+}
+.you-log {
+  display: grid;
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  background: var(--card);
+  font: 0.8rem var(--mono);
+}
+.you-log-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) 1fr 1fr 4.5rem;
+  gap: 0.6rem;
+  padding: 0.35rem 0.8rem;
+  border-top: 1px solid var(--hair);
+}
+.you-log-row b {
+  text-align: right;
+}
+.you-log-row small {
+  color: var(--ink-3);
+}
+.you-log-h {
+  border-top: 0;
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.you-log-h span:last-child {
+  text-align: right;
+}
+@keyframes youDive {
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+    filter: blur(3px);
   }
+}
+@keyframes youSurface {
+  to {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+@keyframes youArriveIn {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+}
+@keyframes youArriveOut {
+  from {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
   .you-px {
     animation: drRise 0.5s ease-out both;
+  }
+  .you.diving {
+    animation: youDive 0.23s ease-in forwards;
+  }
+  .you.surfacing {
+    animation: youSurface 0.23s ease-in forwards;
+  }
+  .you.arrive-in {
+    animation: youArriveIn 0.38s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  }
+  .you.arrive-out {
+    animation: youArriveOut 0.38s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  }
+  .you-tile,
+  .you-log-row {
+    animation: drRise 0.4s ease-out both;
+    animation-delay: calc(var(--i, 0) * 35ms + 120ms);
   }
 }
 @media (max-width: 600px) {
@@ -6768,14 +6958,31 @@ body.touring {
     min-width: 0;
     flex: 1;
   }
-  .you-attr-row {
-    grid-template-columns: minmax(0, 8.5rem) 1fr 3.2rem;
+  .you-vs {
+    margin-left: 0;
+    width: 100%;
   }
-  .you-attr-name small {
-    display: none;
+  .you-map {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .you-tile[data-g='2'] {
+    grid-column: span 1;
+  }
+  .you-tile[data-g='3'] {
+    grid-column: span 2;
+    grid-row: span 1;
+  }
+  .you-log-row {
+    grid-template-columns: minmax(0, 1.3fr) 1fr 0.8fr 3.6rem;
+    padding: 0.35rem 0.5rem;
   }
 }
 .lessons .you-host {
   grid-column: 1 / -1;
   min-width: 0;
+}
+/* The dive zooms past its edges; keep that from widening the page. */
+.you-host {
+  overflow: clip;
+  overflow-clip-margin: 4px;
 }
