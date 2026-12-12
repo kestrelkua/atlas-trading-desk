@@ -114,6 +114,9 @@ const SECTORS: (Node & { kids: Node[] })[] = [
 ];
 const ROOT: Node = { key: '', tk: 'YOU', name: 'Everything you’ve practised' };
 const LEVEL = ['4° Index', '3° Sector', '2° Holding'];
+/** The radar measures each holding on its latest RADAR_N answers, and only once it has RADAR_MIN. */
+const RADAR_N = 40;
+const RADAR_MIN = 20;
 
 const read = <T>(key: string, fallback: T): T => {
   try {
@@ -296,6 +299,7 @@ class YouView {
       <div class="you-perf">${PERIODS.map(([k, n]) => `<button class="you-per${n === this.period ? ' on' : ''}" data-you-range="${n ?? 'all'}">${k}</button>`).join('')}${path.length ? `<span class="you-vs"><i></i>$${crumbs[crumbs.length - 2].tk}’s pace</span>` : ''}</div>
       <div class="you-chart"><span class="ds-corner tl"></span><span class="ds-corner tr"></span><span class="ds-corner bl"></span><span class="ds-corner br"></span><div class="you-plot"></div></div>
       <p class="you-day" aria-live="polite">Tap a day to see what moved it.</p>
+      ${path.length < 2 ? this.radar(path) : ''}
       ${
         leaf
           ? this.tradeLog(evs)
@@ -313,6 +317,84 @@ class YouView {
       }
     </section>`;
     this.draw(days, path.length ? this.pace(evs, this.evsOf(path.slice(0, -1))) : null);
+  }
+
+  /**
+   * Skill shape: one spoke per holding, the point's distance is your edge over its baseline
+   * on your latest answers there (hit rate minus guessing; for Simulator and War Room skills,
+   * average score minus 50). Only holdings with enough answers get a point. The faint shape
+   * is the same measure as it stood 90 days ago.
+   */
+  private radar(path: string[]) {
+    const N = RADAR_N, MIN = RADAR_MIN;
+    const spokes = (path.length ? SECTORS.filter((x) => x.key === path[0]) : SECTORS).flatMap((sec) =>
+      sec.kids.map((k) => {
+        const evs = this.evsOf([sec.key, k.key]);
+        const edge = (l: Ev[]) => l.reduce((a, e) => a + e.pts - (scored(sec.key) ? 0.5 : e.base), 0) / l.length;
+        const cur = evs.slice(-N);
+        const old = evs.filter((e) => e.at < Date.now() - 90 * 864e5).slice(-N);
+        return { sec, k, n: evs.length, cur: cur.length >= MIN ? edge(cur) : null, old: old.length >= MIN ? edge(old) : null };
+      }),
+    ).filter((x) => x.n > 0);
+    const ready = spokes.filter((x) => x.cur != null);
+    if (ready.length < 3) {
+      return `<div class="you-radar you-radar-wait"><p class="dr-k">Skill shape</p><p class="muted">The radar draws once at least 3 ${path.length ? 'holdings here' : 'holdings'} have ${MIN} answers each, so every point is measured, not guessed. ${ready.length ? `${ready.length} ${ready.length === 1 ? 'has' : 'have'} that now.` : 'None have that yet.'}${spokes.length ? ` Closest: ${spokes.filter((x) => x.cur == null).sort((a, b) => b.n - a.n).slice(0, 3).map((x) => `$${x.k.tk} ${x.n}/${MIN}`).join(', ')}.` : ''}</p></div>`;
+    }
+    const R = 120, LO = -0.25, HI = 0.5;
+    const r = (e: number) => (R * (Math.min(HI, Math.max(LO, e)) - LO)) / (HI - LO);
+    const ang = (i: number) => (i / spokes.length) * 2 * Math.PI - Math.PI / 2;
+    const xy = (i: number, rad: number) => [Math.cos(ang(i)) * rad, Math.sin(ang(i)) * rad].map((v) => v.toFixed(1)).join(',');
+    const poly = (key: 'cur' | 'old') => spokes.map((x, i) => (x[key] != null ? xy(i, r(x[key]!)) : null)).filter(Boolean).join(' ');
+    const rings = [-0.25, 0, 0.25, 0.5].map((e) => `<circle r="${Math.max(r(e), 0.5).toFixed(1)}" class="${e === 0 ? 'g' : ''}"/>`).join('');
+    const ghost = spokes.filter((x) => x.old != null && x.cur != null).length >= 3 ? poly('old') : '';
+    const pct = (e: number) => `${e >= 0 ? '+' : '−'}${Math.round(Math.abs(e) * 100)}`;
+    const best = [...ready].sort((a, b) => b.cur! - a.cur!);
+    const grew = ready.filter((x) => x.old != null).sort((a, b) => b.cur! - b.old! - (a.cur! - a.old!));
+    const chip = (x: (typeof ready)[0], v: string) => `<button class="you-rchip" data-you-path="${x.sec.key}/${x.k.key}"><b>$${x.k.tk}</b> ${x.k.name} <span class="${v.startsWith('−') ? 'down' : 'up'}">${v}</span></button>`;
+    const unit = (_x: (typeof ready)[0]) => ' pts';
+    return `<div class="you-radar">
+      <div class="you-radar-plot">
+        <p class="dr-k">Skill shape · latest ${N} answers per holding</p>
+        <svg viewBox="-190 -170 380 340" role="img" aria-label="Radar of your edge over guessing in each holding">
+          <g class="you-r-grid">${rings}${spokes.map((x, i) => `<line x2="${xy(i, R).split(',')[0]}" y2="${xy(i, R).split(',')[1]}" class="${x.cur == null ? 'thin' : ''}"/>`).join('')}</g>
+          <text class="you-r-ring" x="3" y="${(-r(0) - 3).toFixed(1)}">guessing</text>
+          <text class="you-r-ring" x="3" y="${(-r(0.5) - 3).toFixed(1)}">+50</text>
+          ${path.length ? '' : this.arcs(spokes.map((x) => x.sec), R + 6)}
+          <g class="you-r-sweep"><line y2="${-R}"/></g>
+          ${ghost ? `<polygon class="you-r-ghost" points="${ghost}"/>` : ''}
+          <polygon class="you-r-shape" points="${poly('cur')}"/>
+          ${spokes
+            .map((x, i) => {
+              const [lx, ly] = xy(i, R + 16).split(',').map(Number);
+              const anchor = Math.abs(lx) < 8 ? 'middle' : lx > 0 ? 'start' : 'end';
+              const dot = x.cur != null ? `<circle class="you-r-dot ${x.cur >= 0 ? 'up' : 'down'}" cx="${xy(i, r(x.cur)).split(',')[0]}" cy="${xy(i, r(x.cur)).split(',')[1]}" r="3.5"/>` : '';
+              const tip = x.cur != null ? `${x.k.name}: ${pct(x.cur)} points over ${scored(x.sec.key) ? 'a 50 score' : 'guessing'} on your last ${Math.min(N, x.n)}${x.old != null ? `, was ${pct(x.old)} 90 days ago` : ''}` : `${x.k.name}: ${x.n} of ${MIN} answers needed`;
+              return `<g class="you-r-spoke${x.cur == null ? ' wait' : ''}" data-you-path="${x.sec.key}/${x.k.key}" style="--i:${i}"><title>${tip}</title>${dot}<text x="${lx}" y="${ly + 3}" text-anchor="${anchor}">$${x.k.tk}</text></g>`;
+            })
+            .join('')}
+        </svg>
+        <p class="you-legend"><i class="sw-shape"></i>now <i class="sw-ghost"></i>90 days ago · dashed ring is guessing · distance is points over it · dim spokes need ${MIN} answers</p>
+      </div>
+      <div class="you-radar-side">
+        <p class="dr-k">Strongest</p>${best.slice(0, 2).map((x) => chip(x, pct(x.cur!) + unit(x))).join('')}
+        <p class="dr-k">Weakest</p>${best.slice(-2).reverse().map((x) => chip(x, pct(x.cur!) + unit(x))).join('')}
+        ${grew.length ? `<p class="dr-k">Grew most in 90 days</p>${grew.slice(0, 2).map((x) => chip(x, `${pct(x.cur! - x.old!)} pts`)).join('')}` : ''}
+      </div>
+    </div>`;
+  }
+
+  /** Arcs just outside the rim that group the spokes by sector, each labelled with its ticker. */
+  private arcs(secs: Node[], rad: number) {
+    const n = secs.length, step = (2 * Math.PI) / n, out: string[] = [];
+    for (let i = 0; i < n; ) {
+      let j = i;
+      while (j + 1 < n && secs[j + 1].key === secs[i].key) j++;
+      const a0 = i * step - Math.PI / 2 - step / 2 + 0.04, a1 = j * step - Math.PI / 2 + step / 2 - 0.04;
+      const p = (a: number, r: number) => `${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)}`;
+      out.push(`<path class="you-r-arc" d="M${p(a0, rad)} A${rad},${rad} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1, rad)}"/>`);
+      i = j + 1;
+    }
+    return out.join('');
   }
 
   /** The deepest level, 1°: the answers themselves, newest first. */
@@ -410,7 +492,11 @@ class YouView {
     const go = t.closest<HTMLElement>('[data-you-go]');
     const upTo = t.closest<HTMLElement>('[data-you-up]');
     const range = t.closest<HTMLElement>('[data-you-range]');
-    if (go) {
+    const jump = t.closest<HTMLElement>('[data-you-path]');
+    if (jump) {
+      this.at = jump.dataset.youPath!.split('/');
+      this.transition('in', jump);
+    } else if (go) {
       this.at = [...this.at, go.dataset.youGo!];
       this.transition('in', go);
     } else if (upTo) {
