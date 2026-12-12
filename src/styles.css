@@ -7270,3 +7270,17 @@ body.touring {
 .cr-sector .cr-show {
   justify-self: end;
 }
+
+/* Protein v2 part B: an unfolded sector's stocks */
+.pr-lbl.pr-stk {
+  font-size: 0.62rem;
+  color: var(--ink-3);
+}
+.pr-unf {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--hair);
+}
+.pr-unf p {
+  margin: 0.3rem 0;
+}

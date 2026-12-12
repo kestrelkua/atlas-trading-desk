@@ -51,7 +51,7 @@ export interface Idea {
   seen?: boolean;
 }
 
-interface Closes {
+export interface Closes {
   date: string;
   days: string[];
   c: Record<string, (number | null)[]>;
@@ -101,7 +101,7 @@ export function loggedOn(t: string, date: string) {
 }
 
 let closesP: Promise<Closes | null> | null = null;
-function loadCloses() {
+export function loadCloses() {
   closesP ??= fetch(`${base}market/closes.json`, { cache: 'no-cache' })
     .then((r) => (r.ok ? (r.json() as Promise<Closes>) : null))
     .catch(() => null);

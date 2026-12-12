@@ -17,6 +17,42 @@
 import * as THREE from 'three';
 import type { Level, MarketData } from './chartroom';
 import { GUIDE_DONE_KEY } from './path';
+import { loadCloses, type Closes } from './logbook';
+
+/** One stock of an unfolded sector: how closely it moved with its sector fund, and where it sits. */
+interface Member {
+  t: string;
+  name: string;
+  sub: string;
+  c: number;
+  d1: number | null;
+  dir: THREE.Vector3;
+  r: number;
+  at: THREE.Vector3;
+}
+
+/** Pearson correlation of two return series, skipping days either is missing. */
+function pearson(a: (number | null)[], b: (number | null)[]) {
+  const x: number[] = [], y: number[] = [];
+  for (let k = 0; k < a.length; k++) if (a[k] != null && b[k] != null) (x.push(a[k]!), y.push(b[k]!));
+  if (x.length < 20) return null;
+  const mx = x.reduce((s, v) => s + v, 0) / x.length, my = y.reduce((s, v) => s + v, 0) / y.length;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let k = 0; k < x.length; k++) {
+    sxy += (x[k] - mx) * (y[k] - my);
+    sxx += (x[k] - mx) ** 2;
+    syy += (y[k] - my) ** 2;
+  }
+  return sxx && syy ? sxy / Math.sqrt(sxx * syy) : null;
+}
+
+/** Daily returns from closes; the last `n` of them. */
+function returns(c: (number | null)[] | undefined, n: number) {
+  if (!c) return [];
+  const r: (number | null)[] = [];
+  for (let k = 1; k < c.length; k++) r.push(c[k] != null && c[k - 1] ? c[k]! / c[k - 1]! - 1 : null);
+  return r.slice(-n);
+}
 
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const isDark = () => document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -264,6 +300,10 @@ export class Protein {
   private lpick: number[] = [];
   private ldraw: number[] = [];
   private capTimer = 0;
+  /** The sector unfolded into its stocks, if any; `u` grows from 0 to 1 as it opens. */
+  private unf: { i: number; list: Member[]; pts: THREE.Points; spokes: THREE.LineSegments; u: number; els: HTMLElement[]; shown: Member[]; html: string } | null = null;
+  private unfToken = 0;
+  private stockTip: Member | null = null;
   private observer: IntersectionObserver;
   private onResize = () => this.resize();
   /** The loop stops while the tab is hidden; this picks it back up when you return. */
@@ -594,7 +634,7 @@ export class Protein {
   }
 
   private atomTarget(owner: number) {
-    if (this.mode === 'primary') return 0;
+    if (this.mode === 'primary' || this.unf?.i === owner) return 0;
     if (this.spot) return this.spot.atoms?.includes(owner) ? 1 : 0.12;
     if (this.focus >= 0) return owner === this.focus ? 1 : 0.2;
     return 1;
@@ -605,6 +645,9 @@ export class Protein {
     if (i >= 0 && !this.shown(i)) return;
     if (this.step >= 0 && i >= 0) this.closeGuide(false);
     this.focus = i;
+    if (this.unf && this.unf.i !== i) this.fold();
+    this.stockTip = null;
+    if (i >= 0 && i < this.ns && !this.unf) void this.unfold(i);
     if (i < 0) {
       this.panel.hidden = true;
       this.host.classList.remove('panel-open');
@@ -703,7 +746,8 @@ export class Protein {
           ? `<section><h5><span>2°</span> Secondary · its stocks</h5>
         <p>${s.count} stocks. They ${cohesionWord}${adv ? ` (cohesion ${s.cohesion?.toFixed(2)})` : ''}, and ${s.breadth}% of them rose today.</p>
         <p class="pr-p-tks"><em>Led</em>${s.leaders.map((x) => `<span><b>${x.t}</b> <i class="${dir(x.d1)}">${signed(x.d1)}</i></span>`).join('')}</p>
-        <p class="pr-p-tks"><em>Lagged</em>${s.laggards.map((x) => `<span><b>${x.t}</b> <i class="${dir(x.d1)}">${signed(x.d1)}</i></span>`).join('')}</p></section>`
+        <p class="pr-p-tks"><em>Lagged</em>${s.laggards.map((x) => `<span><b>${x.t}</b> <i class="${dir(x.d1)}">${signed(x.d1)}</i></span>`).join('')}</p>
+        <div class="pr-unf">${this.unf?.i === i ? this.unf.html : i === this.focus ? '<p class="muted">Unfolding its stocks…</p>' : ''}</div></section>`
           : ''
       }
 
@@ -884,7 +928,11 @@ export class Protein {
         this.rx = Math.max(-1.2, Math.min(1.2, this.rx + dy * 0.004));
         this.drag = { x: e.clientX, y: e.clientY };
       }
-      if (e.pointerType === 'mouse') this.setHover(this.pick(e.clientX - r.left, e.clientY - r.top));
+      if (e.pointerType === 'mouse') {
+        const i = this.pick(e.clientX - r.left, e.clientY - r.top);
+        this.setHover(i);
+        if (i < 0) this.showStock(this.pickStock(e.clientX - r.left, e.clientY - r.top));
+      }
     });
     const end = () => {
       this.drag = null;
@@ -896,7 +944,10 @@ export class Protein {
         const r = el.getBoundingClientRect();
         const i = this.pick(e.clientX - r.left, e.clientY - r.top);
         this.setHover(-1);
-        this.select(i === this.focus ? -1 : i);
+        // A tap on one of the unfolded stocks names it instead of closing the sector.
+        const st = i < 0 ? this.pickStock(e.clientX - r.left, e.clientY - r.top) : null;
+        if (st) this.showStock(st, true);
+        else this.select(i === this.focus ? -1 : i);
       }
       end();
     });
@@ -970,6 +1021,7 @@ export class Protein {
   private setHover(i: number) {
     if (i === this.hover) return;
     this.hover = i;
+    if (i >= 0) this.stockTip = null;
     this.wrap.classList.toggle('pointing', i >= 0);
     if (i < 0 || i === this.focus) {
       this.tip.hidden = true;
@@ -1093,6 +1145,7 @@ export class Protein {
     }
     ap.needsUpdate = true;
     ac.needsUpdate = true;
+    if (this.unf) this.drawUnfold(P, dt, still);
 
     const cA = this.m.protein.weeks[this.prevWeek].corr;
     const cB = this.m.protein.weeks[this.week].corr;
@@ -1194,7 +1247,7 @@ export class Protein {
     const want = new THREE.Vector3(0, 0, this.zBase * ZOOM[this.mode] * (this.mode === 'primary' && w < 560 ? 1.3 : 1));
     if (this.focus >= 0) {
       this.nodes[this.focus].getWorldPosition(look);
-      want.set(look.x * 0.8, look.y * 0.8, look.z + this.zBase * 0.75);
+      want.set(look.x * 0.8, look.y * 0.8, look.z + this.zBase * (this.unf ? 0.95 : 0.75));
     }
     const glide = 1 - 0.94 ** (dt * 60);
     this.camPos.lerp(want, glide);
@@ -1210,12 +1263,163 @@ export class Protein {
     this.renderer.render(this.scene, this.camera);
 
     this.placeLabels(wp, dt);
-    if (this.hover >= 0 && !this.tip.hidden) {
+    if (this.stockTip && !this.tip.hidden) {
+      const v = this.root.localToWorld(this.stockTip.at.clone()).project(this.camera);
+      const sx = ((v.x + 1) / 2) * w, sy = ((1 - v.y) / 2) * h;
+      this.tip.style.transform = `translate(${Math.min(w - 250, Math.max(8, sx + 14)).toFixed(0)}px, ${(sy + 12).toFixed(0)}px)`;
+    } else if (this.hover >= 0 && !this.tip.hidden) {
       const s = this.screen(this.hover);
       this.tip.style.transform = `translate(${Math.min(w - 250, Math.max(8, s.x + 16)).toFixed(0)}px, ${(s.y + 14).toFixed(0)}px)`;
     }
     this.raf = requestAnimationFrame(this.frame);
   };
+
+  /**
+   * Unfolds a sector into its real stocks. Each sits at a distance set by how closely it
+   * moved with the sector fund over the same 60 trading days as the fold: near means in
+   * step, far means it goes its own way. Stocks of one sub-industry sit side by side.
+   */
+  private async unfold(i: number) {
+    const tok = ++this.unfToken;
+    const [uni, c] = await Promise.all([import('../scripts/market-universe.json'), loadCloses() as Promise<Closes | null>]);
+    if (tok !== this.unfToken || this.focus !== i || !c) {
+      if (tok === this.unfToken && this.focus === i) this.setUnfoldNote('<p class="muted">Its stocks’ prices aren’t available right now.</p>');
+      return;
+    }
+    const key = this.keys[i];
+    const gics = this.m.assets[key]?.long;
+    const D = this.m.corrDays;
+    const fund = returns(c.c[key], D);
+    const list: Member[] = [];
+    for (const s of (uni.default ?? uni).stocks as { t: string; name: string; sector: string; sub: string }[]) {
+      if (s.sector !== gics) continue;
+      const cl = c.c[s.t];
+      const r = pearson(returns(cl, D), fund);
+      if (r == null || !cl) continue;
+      const a = cl[cl.length - 2], b = cl[cl.length - 1];
+      list.push({ t: s.t, name: s.name, sub: s.sub, c: r, d1: a && b ? (b / a - 1) * 100 : null, dir: new THREE.Vector3(), r: 0, at: new THREE.Vector3() });
+    }
+    if (list.length < 3) return this.setUnfoldNote('<p class="muted">Not enough of its stocks have 60 days of prices to unfold it.</p>');
+    // A spiral over the sphere: neighbours on the spiral are neighbours in space, so a sub-industry stays together.
+    list.sort((p, q) => p.sub.localeCompare(q.sub) || q.c - p.c);
+    const n = list.length;
+    list.forEach((mb, k) => {
+      const y = 1 - (2 * (k + 0.5)) / n;
+      const phi = Math.acos(y), th = Math.sqrt(n * Math.PI) * phi;
+      mb.dir.set(Math.sin(phi) * Math.cos(th), y, Math.sin(phi) * Math.sin(th));
+      mb.r = 0.8 + (1 - Math.max(-0.2, Math.min(1, mb.c))) * 2.3;
+    });
+    const col = new THREE.Color(this.colorOf(i));
+    const cols = new Float32Array(n * 3), lcols = new Float32Array(n * 6);
+    list.forEach((mb, k) => {
+      const f = new THREE.Color().copy(this.pal.faint).lerp(col, 0.35 + 0.65 * Math.max(0, mb.c));
+      cols.set([f.r, f.g, f.b], k * 3);
+      lcols.set([col.r, col.g, col.b, f.r * 0.2, f.g * 0.2, f.b * 0.2], k * 6);
+    });
+    const pts = new THREE.Points(
+      new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)).setAttribute('color', new THREE.BufferAttribute(cols, 3)),
+      new THREE.PointsMaterial({ size: 0.2, map: dotTexture(), vertexColors: true, transparent: true, opacity: 0, alphaTest: 0.1, depthWrite: false, blending: this.blending() }),
+    );
+    const spokes = new THREE.LineSegments(
+      new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)).setAttribute('color', new THREE.BufferAttribute(lcols, 3)),
+      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: this.blending(), depthWrite: false }),
+    );
+    this.root.add(spokes, pts);
+    // Labels for the stocks most and least in step with the sector.
+    const byC = [...list].sort((p, q) => q.c - p.c);
+    const shown = [...byC.slice(0, 4), ...byC.slice(-3)].filter((mb, k, all) => all.indexOf(mb) === k);
+    const els = shown.map((mb) => {
+      const el = document.createElement('div');
+      el.className = 'pr-lbl pr-stk';
+      el.textContent = `${mb.t} ${mb.c.toFixed(2)}`;
+      this.wrap.appendChild(el);
+      return el;
+    });
+    // Sub-industries with at least three stocks: the tightest and the loosest, by average link.
+    const subs = [...new Set(list.map((mb) => mb.sub))]
+      .map((sub) => ({ sub, ms: list.filter((mb) => mb.sub === sub) }))
+      .filter((g) => g.ms.length >= 3)
+      .map((g) => ({ sub: g.sub, n: g.ms.length, avg: g.ms.reduce((s, mb) => s + mb.c, 0) / g.ms.length }))
+      .sort((p, q) => q.avg - p.avg);
+    const tk = (mb: Member) => `<span><b>${mb.t}</b> <i>${rho(mb.c)}</i></span>`;
+    const html = `<p>Unfolded into its <b>${n}</b> stocks, each placed by how closely it moved with ${esc(this.name(i))} over the last ${D} trading days: near the shape means in step, far means it goes its own way. Stocks of one industry sit side by side. Point at one to name it.</p>
+      <p class="pr-p-tks"><em>Most in step</em>${byC.slice(0, 3).map(tk).join('')}</p>
+      <p class="pr-p-tks"><em>Own way</em>${byC.slice(-3).reverse().map(tk).join('')}</p>
+      ${subs.length >= 2 ? `<p class="pr-p-note">Tightest group: ${esc(subs[0].sub)} (${subs[0].n} stocks, average ${rho(subs[0].avg)}). Loosest: ${esc(subs[subs.length - 1].sub)} (${subs[subs.length - 1].n}, ${rho(subs[subs.length - 1].avg)}).</p>` : ''}`;
+    this.unf = { i, list, pts, spokes, u: 0, els, shown, html };
+    this.lsize.length = this.lpick.length = this.ldraw.length = this.n;
+    this.setUnfoldNote(html);
+  }
+
+  private setUnfoldNote(html: string) {
+    const el = this.panel.querySelector<HTMLElement>('.pr-unf');
+    if (el) el.innerHTML = html;
+  }
+
+  /** Folds the open sector back up. */
+  private fold() {
+    this.unfToken++;
+    const u = this.unf;
+    if (!u) return;
+    this.root.remove(u.pts, u.spokes);
+    u.pts.geometry.dispose();
+    u.spokes.geometry.dispose();
+    (u.pts.material as THREE.Material).dispose();
+    (u.spokes.material as THREE.Material).dispose();
+    u.els.forEach((el) => el.remove());
+    this.unf = null;
+    this.stockTip = null;
+    this.lsize.length = this.lpick.length = this.ldraw.length = this.n;
+  }
+
+  private drawUnfold(P: THREE.Vector3[], dt: number, still: boolean) {
+    const u = this.unf!;
+    u.u = still ? 1 : Math.min(1, u.u + dt / 1.1);
+    const e = 1 - (1 - u.u) ** 3;
+    const c = P[u.i];
+    const pp = u.pts.geometry.attributes.position as THREE.BufferAttribute;
+    const sp = u.spokes.geometry.attributes.position as THREE.BufferAttribute;
+    u.list.forEach((mb, k) => {
+      mb.at.copy(mb.dir).multiplyScalar(mb.r * e).add(c);
+      pp.setXYZ(k, mb.at.x, mb.at.y, mb.at.z);
+      sp.setXYZ(k * 2, c.x, c.y, c.z);
+      sp.setXYZ(k * 2 + 1, mb.at.x, mb.at.y, mb.at.z);
+    });
+    pp.needsUpdate = sp.needsUpdate = true;
+    (u.pts.material as THREE.PointsMaterial).opacity = Math.min(1, e * 1.4);
+    (u.spokes.material as THREE.LineBasicMaterial).opacity = 0.55 * e;
+  }
+
+  /** The unfolded stock nearest the pointer, within a few pixels. */
+  private pickStock(x: number, y: number) {
+    if (!this.unf || this.unf.u < 0.5) return null;
+    const w = this.wrap.clientWidth, h = this.wrap.clientHeight;
+    let best: Member | null = null, bd = 12;
+    for (const mb of this.unf.list) {
+      const v = this.root.localToWorld(mb.at.clone()).project(this.camera);
+      const d = Math.hypot(((v.x + 1) / 2) * w - x, ((1 - v.y) / 2) * h - y);
+      if (d < bd) (bd = d), (best = mb);
+    }
+    return best;
+  }
+
+  private showStock(mb: Member | null, pinned = false) {
+    if (!mb) {
+      if (this.stockTip && !pinned) {
+        this.stockTip = null;
+        if (this.hover < 0) this.tip.hidden = true;
+      }
+      return;
+    }
+    this.stockTip = mb;
+    const inPlay = this.m.inPlay.some((p) => p.t === mb.t);
+    this.tip.innerHTML = `<b>${esc(mb.t)}</b> ${esc(mb.name)} <span class="${dir(mb.d1)}">${signed(mb.d1)}</span>${this.week === this.folds.length - 1 ? ' today' : ''}
+      <span class="pr-tip-row">${esc(mb.sub)}</span>
+      <span class="pr-tip-row">Moved with ${esc(this.name(this.unf!.i))}: ${rho(mb.c)} over ${this.m.corrDays} days, ${mb.c >= 0.75 ? 'almost as one' : mb.c >= 0.5 ? 'mostly in step' : mb.c >= 0.25 ? 'loosely' : 'its own way'}</span>
+      ${inPlay ? `<span class="pr-tip-row pr-tip-hint">In play today: its card is below</span>` : ''}`;
+    this.tip.hidden = false;
+    this.wrap.classList.add('pointing');
+  }
 
   /**
    * Labels sit just above their shape; when two would overlap, the less important one steps
@@ -1241,6 +1445,18 @@ export class Protein {
       items.push({ i, x: s.x, y: s.y, w, h, pri: (lit ? 4 : 0) + (back ? 0 : 2) + (i < this.ns ? 1 : 0) + op, ly: below ? s.y + gap : s.y - gap - h, op, below });
     }
     // The shapes themselves are obstacles too, so a label never sits on another shape.
+    // The unfolded sector's most and least in-step stocks get labels too, below the shapes in priority.
+    const els = [...this.labels, ...(this.unf?.els ?? [])];
+    this.unf?.shown.forEach((mb, k) => {
+      const i = this.n + k;
+      const l = els[i];
+      if (!this.lsize[i]?.w) this.lsize[i] = { w: l.offsetWidth, h: l.offsetHeight };
+      const v = this.root.localToWorld(mb.at.clone()).project(this.camera);
+      const w = this.wrap.clientWidth, h = this.wrap.clientHeight;
+      const x = ((v.x + 1) / 2) * w, y = ((1 - v.y) / 2) * h;
+      const op = this.unf!.u > 0.6 ? Math.min(1, (this.unf!.u - 0.6) * 2.5) : 0;
+      items.push({ i, x, y, w: this.lsize[i].w, h: this.lsize[i].h, pri: 2.5 + mb.c, ly: y - 8 - this.lsize[i].h, op, below: false });
+    });
     const placed: { x: number; y: number; w: number; h: number }[] = items.filter((x) => x.op > 0.2).map((x) => ({ x: x.x, y: x.y, w: 20, h: 20 }));
     const hits = (x: number, y: number, w: number, h: number, give = 0) => placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 4 - give && Math.abs(p.y - y) < (p.h + h) / 2 + 1 - give);
     let svg = '';
@@ -1253,6 +1469,11 @@ export class Protein {
         y = nat;
         // Try the natural spot, then alternate steps away from the shape, then toward it.
         for (let k = 1; k <= 8 && hits(it.x, y + it.h / 2, it.w, it.h); k++) y = nat + (it.below ? 1 : -1) * Math.ceil(k / 2) * (it.h + 2) * (k % 2 ? 1 : -1);
+        // A stock's label that finds no free spot steps out for now rather than overlap; shapes' labels always show.
+        if (it.i >= this.n && hits(it.x, y + it.h / 2, it.w, it.h)) {
+          it.op = 0;
+          continue;
+        }
       }
       this.lpick[it.i] = y - nat;
       // Draw it easing toward its spot rather than snapping there.
@@ -1265,7 +1486,7 @@ export class Protein {
       if (moved) svg += `<line x1="${it.x.toFixed(1)}" y1="${it.y.toFixed(1)}" x2="${it.x.toFixed(1)}" y2="${(y + (y > it.y ? 0 : it.h)).toFixed(1)}" style="opacity:${(it.op * 0.6).toFixed(2)}"/>`;
     }
     for (const it of items) {
-      const l = this.labels[it.i];
+      const l = els[it.i];
       l.style.transform = `translate(${(it.x - it.w / 2).toFixed(1)}px, ${it.ly.toFixed(1)}px)`;
       l.style.opacity = String(it.op);
     }
@@ -1324,6 +1545,7 @@ export class Protein {
   }
 
   dispose() {
+    this.fold();
     this.pause();
     this.observer.disconnect();
     removeEventListener('resize', this.onResize);
