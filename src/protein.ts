@@ -70,6 +70,7 @@ const MODES: [Mode, string, string][] = [
   ['quaternary', 'Quaternary', '4°'],
 ];
 const GUIDE_KEY = 'atlas.protein.guide';
+const LEAD_PTS = 28;
 /** How far the camera sits at each level, as a share of the base distance. */
 const ZOOM: Record<Mode, number> = { primary: 1.12, secondary: 0.74, tertiary: 0.92, quaternary: 1.06 };
 const MODE_CAP: Record<Mode, string> = {
@@ -304,6 +305,8 @@ export class Protein {
   private unf: { i: number; list: Member[]; pts: THREE.Points; spokes: THREE.LineSegments; u: number; els: HTMLElement[]; shown: Member[]; html: string } | null = null;
   private unfToken = 0;
   private stockTip: Member | null = null;
+  /** Leads: one market's move today lining up with another's tomorrow, drawn as a comet along an arc. */
+  private leads: { a: number; b: number; c: number; h1: number; h2: number; line: THREE.Line; head: THREE.Points; vis: number; o: number }[] = [];
   private observer: IntersectionObserver;
   private onResize = () => this.resize();
   /** The loop stops while the tab is hidden; this picks it back up when you return. */
@@ -349,7 +352,7 @@ export class Protein {
       </div>
       <div class="pr-legend">
         <span class="pr-k cyc">◇ Cyclical</span><span class="pr-k sen">◇ Sensitive</span><span class="pr-k def">◇ Defensive</span><span class="pr-k crs">○ Other markets</span>
-        <span class="pr-k tog">— together</span><span class="pr-k opp">— opposite</span><span class="pr-k spn">↻ faster spin = bigger swings</span>
+        <span class="pr-k tog">— together</span><span class="pr-k opp">— opposite</span><span class="pr-k spn">↻ faster spin = bigger swings</span>${m.protein.lead?.length ? '<span class="pr-k led">⇢ leads by a day</span>' : ''}
       </div>`;
     this.wrap = host.querySelector('.pr-stage')!;
     this.tip = host.querySelector('.pr-tip')!;
@@ -510,6 +513,21 @@ export class Protein {
     this.atoms = { points, owner, phase, radius, full, vis: owner.map(() => 1) };
 
     if (!reduced()) this.ambient = [0, 0.5].map((o) => ({ ...this.makePulse(this.pal.pulse), o, last: -1 }));
+
+    for (const [a, b, c, h1, h2] of this.m.protein.lead ?? []) {
+      if (a >= this.n || b >= this.n) continue;
+      const color = c >= 0 ? this.pal.together : this.pal.opposite;
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(LEAD_PTS * 3), 3)),
+        new THREE.LineDashedMaterial({ color, dashSize: 0.18, gapSize: 0.12, transparent: true, opacity: 0, blending: this.blending(), depthWrite: false }),
+      );
+      const head = new THREE.Points(
+        new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3)),
+        new THREE.PointsMaterial({ size: 0.26, map: dotTexture(), color, transparent: true, opacity: 0, alphaTest: 0.1, depthWrite: false, blending: this.blending() }),
+      );
+      this.root.add(line, head);
+      this.leads.push({ a, b, c, h1, h2, line, head, vis: 0, o: this.leads.length * 0.37 });
+    }
   }
 
   private makePulse(color: number) {
@@ -631,6 +649,15 @@ export class Protein {
     }
     if (this.hover >= 0) return b.i === this.hover || b.j === this.hover ? strong : strong * 0.15;
     return strong;
+  }
+
+  /** Leads show on the fold (3° and 4°); with a node open, only its own leads stay lit. */
+  private leadTarget(L: { a: number; b: number }) {
+    if (this.mode === 'primary' || this.mode === 'secondary' || !this.shown(L.a) || !this.shown(L.b)) return 0;
+    if (this.spot) return this.spot.nodes.includes(L.a) && this.spot.nodes.includes(L.b) ? 0.9 : 0.04;
+    if (this.focus >= 0) return L.a === this.focus || L.b === this.focus ? 1 : 0.05;
+    if (this.hover >= 0) return L.a === this.hover || L.b === this.hover ? 1 : 0.25;
+    return 0.6;
   }
 
   private atomTarget(owner: number) {
@@ -760,6 +787,8 @@ export class Protein {
         </div>
       </section>
 
+      ${this.leadSection(i)}
+
       ${
         this.mode === 'quaternary' || !isSector
           ? `<section><h5><span>4°</span> Quaternary · docking</h5><p>${
@@ -778,6 +807,29 @@ export class Protein {
       </section>`
           : ''
       }`;
+  }
+
+  /** Which way a lead goes, in words, with how much of the next day it explains. */
+  private leadSection(i: number) {
+    const all = this.m.protein.lead;
+    if (!all) return '';
+    const days = this.m.protein.leadDays ?? 250;
+    const adv = this.level === 'advanced', beg = this.level === 'beginner';
+    const mine = all.filter(([a, b]) => (a === i || b === i) && this.shown(a) && this.shown(b));
+    const line = ([a, b, c, h1, h2]: number[]) => {
+      const same = c >= 0;
+      const text =
+        a === i
+          ? `When ${esc(this.name(a))} rose, <b>${esc(this.name(b))}</b> tended to ${same ? 'rise' : 'fall'} the next trading day${same ? ', and fall after it fell' : ', and rise after it fell'}.`
+          : `It tended to follow <b>${esc(this.name(a))}</b> by a day: after ${esc(this.name(a))} rose, it ${same ? 'rose' : 'fell'} more often than not.`;
+      const nums = beg ? '' : ` <span class="pr-lead-n">r ${rho(c)}${adv ? ` (${rho(h1)}, then ${rho(h2)} in each half)` : ''} · explains about ${Math.max(1, Math.round(c * c * 100))}% of the next day</span>`;
+      return `<button class="pr-lead" data-node="${a === i ? b : a}"><span class="pr-lead-dir ${same ? 'pos' : 'neg'}">${a === i ? '→' : '←'}</span><span>${text}${nums}</span></button>`;
+    };
+    return `<section><h5><span>→</span> Leads and lags</h5>${
+      mine.length
+        ? `${mine.map(line).join('')}<p class="pr-p-note">Measured over the last ${days} trading days, and only kept because it held in both halves of that time and was clearly stronger than the other way round. A lean, not a signal: most of the next day is news nobody knew yet.</p>`
+        : `<p>No reliable lead or lag. Over the last ${days} trading days its moves didn’t line up with any other market’s next day, and none lined up with its. That’s normal: most markets take in news the same day.</p>`
+    }</section>`;
   }
 
   // ---------- The guide ----------
@@ -800,6 +852,7 @@ export class Protein {
     const top = [...Array(this.n).keys()].sort((a, b) => this.surprise(b) - this.surprise(a))[0];
     const nm = (i: number) => `<b>${esc(this.name(i))}</b>`;
     const topMove = this.m.assets[this.keys[top]]?.d1;
+    const lead = [...(this.m.protein.lead ?? [])].sort((a, b) => Math.abs(b[2]) - Math.abs(a[2]))[0];
     return [
       {
         title: 'Each shape is a sector',
@@ -815,7 +868,7 @@ export class Protein {
       },
       {
         title: 'Secondary: the stocks',
-        text: `The dots circling each shape are its stocks. A tight coil means they move as one block, like ${nm(tight)}. A loose coil means they go their own ways, like ${nm(loose)}.`,
+        text: `The dots circling each shape are its stocks. A tight coil means they move as one block, like ${nm(tight)}. A loose coil means they go their own ways, like ${nm(loose)}. Open a sector and it unfolds into its real stocks, each placed by how closely it moves with the sector.`,
         mode: 'secondary',
         spot: { nodes: [tight, loose], atoms: [tight, loose], spine: true },
       },
@@ -837,6 +890,16 @@ export class Protein {
         mode: 'quaternary',
         spot: { nodes: [...cross, dock.s], cross: true, bonds: [[dock.x, dock.s]] },
       },
+      ...(lead
+        ? [
+            {
+              title: 'Arrows: who moves first',
+              text: `Almost every link is same-day: markets take in news together. A few lean a day ahead, drawn as a dashed arc with a dot running the way the lead goes. The clearest: after ${nm(lead[0])} rose, ${nm(lead[1])} tended to ${lead[2] >= 0 ? 'rise' : 'fall'} the next day (r ${rho(lead[2])}, about ${Math.max(1, Math.round(lead[2] * lead[2] * 100))}% of that next day). Only leads that held through both halves of the last ${this.m.protein.leadDays ?? 250} trading days are drawn.`,
+              mode: 'quaternary' as Mode,
+              spot: { nodes: [lead[0], lead[1]] },
+            },
+          ]
+        : []),
       {
         title: 'Flashes are today’s surprises',
         text: `A shape flashes when it moved far more than usual: ${nm(top)} moved ${signed(topMove)} today, about ${this.surprise(top).toFixed(1)}× its usual daily swing. Pulses then travel to partners that moved the way their link predicts. Tap any shape to open its profile.`,
@@ -1162,6 +1225,29 @@ export class Protein {
       b.a = near(b.a, want + (want > 0 ? Math.max(this.flare[b.i], this.flare[b.j]) * 0.15 : 0));
       lm.opacity = b.a;
       b.line.visible = b.a > 0.01;
+    }
+
+    // Leads: a dashed arc from leader to follower, with a comet running the way the lead goes.
+    for (const L of this.leads) {
+      const A = P[L.a], B = P[L.b];
+      const mid = A.clone().add(B).multiplyScalar(0.5);
+      const side = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3(0, 1, 0));
+      if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      mid.add(side.normalize().multiplyScalar(A.distanceTo(B) * 0.22));
+      const curve = new THREE.QuadraticBezierCurve3(A, mid, B);
+      const pos = L.line.geometry.attributes.position as THREE.BufferAttribute;
+      curve.getPoints(LEAD_PTS - 1).forEach((q, k) => pos.setXYZ(k, q.x, q.y, q.z));
+      pos.needsUpdate = true;
+      L.line.computeLineDistances();
+      L.vis = near(L.vis, this.leadTarget(L));
+      const u = still ? 0.5 : (this.time * 0.32 + L.o) % 1;
+      const h = curve.getPoint(u);
+      (L.head.geometry.attributes.position as THREE.BufferAttribute).setXYZ(0, h.x, h.y, h.z);
+      L.head.geometry.attributes.position.needsUpdate = true;
+      (L.line.material as THREE.LineDashedMaterial).opacity = 0.75 * L.vis;
+      // The comet fades in at the leader and out at the follower, so its direction reads at a glance.
+      (L.head.material as THREE.PointsMaterial).opacity = L.vis * Math.sin(Math.PI * u);
+      L.line.visible = L.head.visible = L.vis > 0.02;
     }
 
     // The heartbeat along the backbone: it lights each sector as it passes.
@@ -1540,6 +1626,11 @@ export class Protein {
     this.ambient.forEach((p) => {
       (p.line.material as THREE.LineBasicMaterial).color.setHex(this.pal.pulse);
       (p.head.material as THREE.PointsMaterial).color.setHex(this.pal.pulse);
+    });
+    this.leads.forEach((L) => {
+      const col = L.c >= 0 ? this.pal.together : this.pal.opposite;
+      (L.line.material as THREE.LineDashedMaterial).color.setHex(col);
+      (L.head.material as THREE.PointsMaterial).color.setHex(col);
     });
     if (this.focus >= 0) this.panel.innerHTML = this.profile(this.focus);
   }

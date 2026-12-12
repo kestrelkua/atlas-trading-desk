@@ -98,13 +98,17 @@ async function fetchDaily(symbol, range) {
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const r = (await res.json()).chart.result?.[0];
+    // Crypto days run midnight to midnight UTC and Yahoo stamps them at the start, which is the
+    // evening before in New York. Dated in UTC, a close lands about 3 hours after that day's US
+    // close; dated in New York it would land a whole day late and fake a lead over stocks.
+    const crypto = symbol.endsWith('-USD');
     if (!r?.timestamp) throw new Error('no data');
     const q = r.indicators.quote[0];
     const bars = [];
     for (let i = 0; i < r.timestamp.length; i++) {
       const c = q.close[i];
       if (c == null) continue;
-      bars.push({ d: nyDate(r.timestamp[i]), c, v: q.volume[i] ?? 0 });
+      bars.push({ d: crypto ? utcDate(r.timestamp[i]) : nyDate(r.timestamp[i]), c, v: q.volume[i] ?? 0 });
     }
     return bars;
   }
@@ -128,6 +132,7 @@ async function fetchAll(symbols, range, into) {
 }
 
 const nyDate = (t) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const utcDate = (t) => new Date(t * 1000).toISOString().slice(0, 10);
 
 const raw = {};
 const marketKeys = [...BROAD, ...CROSS, ...SECTORS, ...INDUSTRIES].map((a) => a.key);
@@ -402,6 +407,28 @@ for (let w = 0; w < WEEKS; w++) {
   weeks.unshift({ date: days[end - 1], corr: m });
 }
 
+// ---------- Lead and lag: does one market's move today line up with another's tomorrow? ----------
+// Over the last LEAD_DAYS trading days, A leads B when A's return on a day correlates with B's
+// return the next day. A lead only counts when it is clear of noise (|r| >= LEAD_MIN, about 3.2
+// standard errors over 250 days, so across all 342 pairs chance alone would pass fewer than one), points the same way in both halves of the window, and is
+// clearly stronger than B leading A. Most pairs have no lead, and the protein says so.
+const LEAD_DAYS = 250, LEAD_MIN = 0.2, LEAD_GAP = 0.08;
+const next = (a) => a.map((_, i) => a[i + 1] ?? null);
+const lead = [];
+{
+  const L0 = Math.max(1, N - LEAD_DAYS), mid = N - Math.floor(LEAD_DAYS / 2);
+  for (let i = 0; i < nodes.length; i++)
+    for (let j = 0; j < nodes.length; j++) {
+      if (i === j) continue;
+      const a = R[nodes[i]], b = next(R[nodes[j]]), back = next(R[nodes[i]]);
+      const c = corr(a, b, L0, N - 1), rev = corr(R[nodes[j]], back, L0, N - 1);
+      const h1 = corr(a, b, L0, mid), h2 = corr(a, b, mid, N - 1);
+      if (c == null || rev == null || h1 == null || h2 == null) continue;
+      if (Math.abs(c) < LEAD_MIN || Math.sign(h1) !== Math.sign(c) || Math.sign(h2) !== Math.sign(c) || Math.abs(c) - Math.abs(rev) < LEAD_GAP) continue;
+      lead.push([i, j, round(c), round(h1), round(h2)]);
+    }
+}
+
 // ---------- Write ----------
 
 const out = {
@@ -416,7 +443,7 @@ const out = {
   sectors: sectorOut,
   inPlay,
   chains,
-  protein: { nodes, weeks },
+  protein: { nodes, weeks, lead, leadDays: LEAD_DAYS },
 };
 await mkdir(OUT, { recursive: true });
 await writeFile(`${OUT}/latest.json`, JSON.stringify(out));

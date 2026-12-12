@@ -39,7 +39,13 @@ export interface MarketData {
   sectors: { key: string; breadth: number | null; cohesion: number | null; count: number; leaders: { t: string; name: string; d1: number }[]; laggards: { t: string; name: string; d1: number }[] }[];
   inPlay: InPlay[];
   chains: Chain[];
-  protein: { nodes: string[]; weeks: { date: string; corr: number[] }[] };
+  protein: {
+    nodes: string[];
+    weeks: { date: string; corr: number[] }[];
+    /** [leader, follower, r, r in the first half, r in the second half]: leader's move today vs follower's tomorrow. */
+    lead?: [number, number, number, number, number][];
+    leadDays?: number;
+  };
 }
 
 interface InPlay {

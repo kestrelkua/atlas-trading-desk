@@ -7284,3 +7284,45 @@ body.touring {
 .pr-unf p {
   margin: 0.3rem 0;
 }
+
+/* Protein v2 part C: leads and lags */
+.pr-k.led {
+  color: var(--ink-3);
+}
+.pr-lead {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  margin: 0.3rem 0;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.pr-lead:hover {
+  border-color: var(--gold);
+}
+.pr-lead b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pr-lead-dir {
+  font: 1rem var(--mono);
+}
+.pr-lead-dir.pos {
+  color: var(--accent);
+}
+.pr-lead-dir.neg {
+  color: var(--down);
+}
+.pr-lead-n {
+  display: block;
+  margin-top: 0.15rem;
+  font: 0.72rem var(--mono);
+  color: var(--ink-3);
+}
