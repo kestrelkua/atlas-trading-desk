@@ -97,3 +97,4 @@ Every War Room game should feel new while teaching the same core ideas. Two rout
 - **Limit orders, partial exits, scaling in**
 - **Draggable stop and target lines on the chart**
 - **Accounts and sync** so progress follows you across devices
+- **Skill radar for $YOU** (after enough data): a radar (spider) chart, one spoke per holding (patterns, lenses, sim/war skills), the point's distance = edge over baseline (hit rate − guessing, or score − 50), points joined into a shape. Only spokes with ~20+ answers get drawn, the rest show as dashed "not enough data yet". Overlay a faint shape from 3 months ago so growth is visible; tap a spoke to dive into that holding. One radar per sector or one combined, to decide when built
