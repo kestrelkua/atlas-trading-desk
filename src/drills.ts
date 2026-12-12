@@ -61,6 +61,8 @@ interface Store {
   long?: { at: number; lens: Lens; read: boolean; call: number | boolean; signal: boolean }[];
   /** Lenses whose worked examples you've been through. */
   seen?: Lens[];
+  /** The guessing rates last measured on the decks, which $YOU scores drills against. */
+  guess?: { short: number; long: number };
   /** Your best $YOU close so far, per kind of session. */
   best?: { short?: number; long?: number };
 }
@@ -333,6 +335,10 @@ export class DrillsView {
     this.guess = guessRate(deck.cards);
     this.long = long;
     if (long) this.lguess = guessLong(long);
+    // $YOU scores drills against these, so keep the latest measurement with your answers.
+    const st = load();
+    st.guess = { short: this.guess / 100, long: this.lguess / 100 };
+    save(st);
     this.home();
   }
 

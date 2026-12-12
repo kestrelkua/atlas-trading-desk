@@ -6582,3 +6582,200 @@ body.touring {
     grid-column: span 4;
   }
 }
+
+/* ---------- $YOU: your progress as a stock ---------- */
+.you {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
+  margin-bottom: 2rem;
+  padding-bottom: 1.6rem;
+  border-bottom: 1px solid var(--rule);
+}
+.you-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem 2rem;
+  flex-wrap: wrap;
+}
+.you-quote {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+}
+.you-tk {
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+}
+.you-px {
+  font-size: 2.6rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.you-ch {
+  font-size: 0.9rem;
+}
+.you .up {
+  color: var(--up);
+}
+.you .down {
+  color: var(--down);
+}
+.you-stats {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 0.2rem 1.4rem;
+  margin: 0;
+  font-family: var(--mono);
+}
+.you-stats dt {
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.you-stats dd {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.you-stats small {
+  font-size: 0.7rem;
+  color: var(--ink-3);
+}
+.you-perf {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.you-per {
+  display: grid;
+  justify-items: start;
+  gap: 0.05rem;
+  min-width: 5rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: var(--card);
+  color: var(--ink-2);
+  font: 0.7rem var(--mono);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.you-per b {
+  font-size: 0.9rem;
+}
+.you-per.on,
+.you-per:hover {
+  border-color: var(--gold);
+  color: var(--ink);
+}
+.you-per.on {
+  box-shadow: inset 0 -2px 0 var(--gold);
+}
+.you-chart {
+  position: relative;
+  padding: 0.5rem 0.3rem 0.2rem;
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  background: var(--card);
+}
+.you-plot {
+  height: 340px;
+}
+.you-day {
+  min-height: 2.6em;
+  margin: 0;
+  font: 0.8rem var(--mono);
+  color: var(--ink-2);
+}
+.you-day b {
+  color: var(--ink);
+}
+.you-day small {
+  color: var(--ink-3);
+}
+.you-attr {
+  display: grid;
+  gap: 0.35rem;
+}
+.you-attr-row {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) 1fr 4rem;
+  align-items: center;
+  gap: 0.8rem;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+.you-attr-name {
+  display: grid;
+  font-family: inherit;
+}
+.you-attr-name small {
+  font-size: 0.66rem;
+  color: var(--ink-3);
+}
+.you-attr-bar {
+  position: relative;
+  height: 12px;
+  background: linear-gradient(var(--rule), var(--rule)) 50% 0 / 1px 100% no-repeat;
+}
+.you-attr-bar i {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: var(--w);
+  border-radius: 1px;
+}
+.you-attr-bar i.up {
+  left: 50%;
+  background: var(--up);
+}
+.you-attr-bar i.down {
+  right: 50%;
+  background: var(--down);
+}
+.you-attr-row b {
+  text-align: right;
+}
+.you-empty .you-px {
+  color: var(--ink-3);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .you-attr-bar i {
+    animation: obFill 0.8s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation-delay: calc(var(--i) * 80ms + 200ms);
+  }
+  .you-px {
+    animation: drRise 0.5s ease-out both;
+  }
+}
+@media (max-width: 600px) {
+  .you-stats {
+    grid-template-columns: repeat(2, auto);
+  }
+  .you-px {
+    font-size: 2.1rem;
+  }
+  .you-plot {
+    height: 260px;
+  }
+  .you-per {
+    min-width: 0;
+    flex: 1;
+  }
+  .you-attr-row {
+    grid-template-columns: minmax(0, 8.5rem) 1fr 3.2rem;
+  }
+  .you-attr-name small {
+    display: none;
+  }
+}
+.lessons .you-host {
+  grid-column: 1 / -1;
+  min-width: 0;
+}

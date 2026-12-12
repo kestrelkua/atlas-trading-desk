@@ -1,3 +1,4 @@
+import { demoYear, mountYou, unmountYou } from './you';
 import './styles.css';
 import { LineStyle } from 'lightweight-charts';
 import { Account, type Trade } from './account';
@@ -713,7 +714,9 @@ function renderLevelBadge() {
 }
 
 function renderLessons() {
-  $('#view-lessons').innerHTML = ui.lessonsView(state.profile, recommend(state.profile)) + passportView(state.profile, loadWarProfile()) + ui.warLessonsView(loadWarProfile());
+  $('#view-lessons').innerHTML = '<div class="you-host"></div>' + ui.lessonsView(state.profile, recommend(state.profile)) + passportView(state.profile, loadWarProfile()) + ui.warLessonsView(loadWarProfile());
+  const demo = import.meta.env.DEV && new URLSearchParams(location.search).has('demo-you');
+  mountYou($('#view-lessons .you-host'), demo ? demoYear() : undefined);
 }
 
 let todayLoaded = false;
@@ -999,6 +1002,7 @@ function showView(view: string) {
   if (view !== 'room') room.pause();
   if (view === 'room') room.open();
   if (view === 'lessons') renderLessons();
+  else unmountYou();
   if (view !== 'drills') drills.pause();
   if (view === 'drills') drills.open();
   if (view === 'logbook') {
