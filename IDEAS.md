@@ -71,7 +71,7 @@ Every War Room game should feel new while teaching the same core ideas. Two rout
 
 ## Chart Room: next phases
 - **Phase 4, the Logbook** ✓ (v1.0): make a call from a Chart Room card (up or down, 5, 10 or 20 days, one line why), saved with the market's context that day; graded in the browser against real closes from the nightly `closes.json`; Learn → Logbook; a graded call waits face down on Home until you turn it over. No edits or deletes after a 10-second undo, so the record stays honest
-- **Phase 5, protein v2**: zoom between the four structure levels, click a sector to unfold its stocks, click from protein to card and back, lead-and-lag flow along links, spin speed from volatility, label collision avoidance
+- **Phase 5, protein v2**: part A ✓ (zoom per level with a caption, labels that never overlap with leader lines, ◇ buttons on cards and sector rows that open the sector in the structure, a link from the profile to its sector row, spin speed from real volatility on a log scale). Next: B, click a sector to unfold its stocks (closes.json); C, lead-and-lag flow along links (needs daily closes for the cross markets in market.mjs)
 - **Phase 6**: sector rotation chart and correlation table for Advanced; reorganize the site into Home, Market, Practice and Learn once the Chart Room has been lived with
 
 ## Next up

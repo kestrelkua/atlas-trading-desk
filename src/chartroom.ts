@@ -244,7 +244,7 @@ function inPlayCard(p: InPlay, m: MarketData, level: Level) {
       <span class="cr-card-name">${esc(p.name)}</span>
       <span class="cr-big ${dir(p.d1)}">${signed(p.d1)}</span>
     </header>
-    <p class="cr-card-sub">${sec ? esc(sec.name) : ''} · ${esc(p.sub)}${p.trending ? ' · <span class="cr-flag">trending</span>' : ''}${p.unusual ? '' : ' · <span class="cr-flag muted">quiet-day standout</span>'}</p>
+    <p class="cr-card-sub">${sec ? `<button class="cr-show" data-cr="show" data-k="${esc(p.sector ?? '')}" title="Show ${esc(sec.name)} in the structure">◇ ${esc(sec.name)}</button>` : ''} · ${esc(p.sub)}${p.trending ? ' · <span class="cr-flag">trending</span>' : ''}${p.unusual ? '' : ' · <span class="cr-flag muted">quiet-day standout</span>'}</p>
     ${priceVol(p.closes, p.vols)}
     <p class="cr-stats">${stats.map((s) => `<span>${s}</span>`).join('')}</p>
     <div class="cr-with">
@@ -321,11 +321,12 @@ function chainRow(c: Chain, m: MarketData, level: Level) {
 function sectorRow(s: MarketData['sectors'][number], m: MarketData, level: Level) {
   const a = m.assets[s.key];
   if (!a) return '';
-  return `<li class="cr-sector">
+  return `<li class="cr-sector" id="cr-sector-${esc(s.key)}">
     <span class="cr-sector-name">${esc(a.name)}</span>
     <span class="cr-sector-move ${dir(a.d1)}">${signed(a.d1)}</span>
     <span class="cr-breadth" title="${s.breadth}% of its ${s.count} stocks rose"><span style="width:${s.breadth ?? 0}%"></span></span>
     <span class="cr-sector-note">${level === 'beginner' ? `${s.breadth}% of its stocks rose` : `${s.breadth}% up${level === 'advanced' ? ` · cohesion ${num(s.cohesion)}` : ''}`}</span>
+    <button class="cr-show" data-cr="show" data-k="${esc(s.key)}" title="Show ${esc(a.name)} in the structure">◇<span class="cr-show-long"> In the structure</span></button>
   </li>`;
 }
 
@@ -337,7 +338,7 @@ export class ChartRoomView {
   private opened = false;
   private wantGuide = false;
   /** The 3D protein, loaded on demand with three.js. */
-  private protein: { dispose(): void; applyTheme(): void; pause(): void; resume(): void; openGuide(): void } | null = null;
+  private protein: { dispose(): void; applyTheme(): void; pause(): void; resume(): void; openGuide(): void; show(key: string): void } | null = null;
 
   constructor(private root: HTMLElement) {
     root.addEventListener('click', (e) => this.onClick(e));
@@ -510,6 +511,7 @@ export class ChartRoomView {
         return;
       }
     }
+    if (el.dataset.cr === 'show') return this.protein?.show(el.dataset.k!);
     if (el.dataset.cr === 'level') {
       const l = el.dataset.l as Level;
       if (l === this.level) return;

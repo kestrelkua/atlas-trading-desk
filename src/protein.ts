@@ -34,6 +34,14 @@ const MODES: [Mode, string, string][] = [
   ['quaternary', 'Quaternary', '4°'],
 ];
 const GUIDE_KEY = 'atlas.protein.guide';
+/** How far the camera sits at each level, as a share of the base distance. */
+const ZOOM: Record<Mode, number> = { primary: 1.12, secondary: 0.74, tertiary: 0.92, quaternary: 1.06 };
+const MODE_CAP: Record<Mode, string> = {
+  primary: '1° Primary · the 11 sectors as one chain, in economic-cycle order',
+  secondary: '2° Secondary · each sector’s stocks coil around it: tight when they move as one',
+  tertiary: '3° Tertiary · the chain folded by 60-day correlation: close means together',
+  quaternary: '4° Quaternary · bonds, the dollar, commodities, fear and crypto dock on',
+};
 
 /** Sub-industries the chain reactions use, and the sector each belongs to. */
 const INDUSTRY_SECTOR: Record<string, string> = { JETS: 'XLI', ITB: 'XLY', KRE: 'XLF', SMH: 'XLK', QQQ: 'XLK' };
@@ -246,6 +254,16 @@ export class Protein {
   private camPos = new THREE.Vector3(0, 0, 18);
   private camLook = new THREE.Vector3();
   private offset = 0;
+  /** How far each node has turned, and how fast: faster for markets that swing more. */
+  private turn: number[] = [];
+  private spin: number[] = [];
+  /** Each label's size, measured once, and the leader lines drawn when one is pushed aside. */
+  private lsize: { w: number; h: number }[] = [];
+  private leaders!: SVGSVGElement;
+  /** Each label's chosen offset from its natural spot, and the offset it is drawn at (easing toward it). */
+  private lpick: number[] = [];
+  private ldraw: number[] = [];
+  private capTimer = 0;
   private observer: IntersectionObserver;
   private onResize = () => this.resize();
   /** The loop stops while the tab is hidden; this picks it back up when you return. */
@@ -267,6 +285,13 @@ export class Protein {
     this.flare = new Array(this.n).fill(0);
     this.vis = new Array(this.n).fill(1);
     this.folds = foldAll(m);
+    // Spin speed from real volatility, on a log scale: junk bonds (3%) barely turn, the VIX (200%+) whirls.
+    this.spin = this.keys.map((k) => {
+      const v = m.assets[k]?.vol;
+      if (!v) return 0.35;
+      return 0.12 + Math.min(1, Math.max(0, Math.log(v / 4) / Math.log(25))) * 0.95;
+    });
+    this.turn = this.keys.map((_, i) => i * 0.7);
     this.week = this.prevWeek = this.folds.length - 1;
     this.line = this.lineLayout();
     this.cur = this.folds[this.week].map((p) => p.clone());
@@ -274,7 +299,7 @@ export class Protein {
 
     host.innerHTML = `
       <div class="pr-guide"></div>
-      <div class="pr-stage"><div class="pr-tip" hidden></div></div>
+      <div class="pr-stage"><svg class="pr-leaders" aria-hidden="true"></svg><p class="pr-cap" aria-live="polite"></p><div class="pr-tip" hidden></div></div>
       <aside class="pr-panel" hidden></aside>
       <div class="pr-controls">
         <div class="seg pr-modes" role="group" aria-label="Structure level">${MODES.map(([k, n, s]) => `<button data-mode="${k}" class="${k === this.mode ? 'active' : ''}" title="${n} structure"><span class="long">${n}</span><span class="short">${s}</span></button>`).join('')}</div>
@@ -284,10 +309,11 @@ export class Protein {
       </div>
       <div class="pr-legend">
         <span class="pr-k cyc">◇ Cyclical</span><span class="pr-k sen">◇ Sensitive</span><span class="pr-k def">◇ Defensive</span><span class="pr-k crs">○ Other markets</span>
-        <span class="pr-k tog">— together</span><span class="pr-k opp">— opposite</span>
+        <span class="pr-k tog">— together</span><span class="pr-k opp">— opposite</span><span class="pr-k spn">↻ faster spin = bigger swings</span>
       </div>`;
     this.wrap = host.querySelector('.pr-stage')!;
     this.tip = host.querySelector('.pr-tip')!;
+    this.leaders = host.querySelector('.pr-leaders')!;
     this.panel = host.querySelector('.pr-panel')!;
     this.guide = host.querySelector('.pr-guide')!;
     this.slider = host.querySelector('.pr-week')!;
@@ -508,6 +534,32 @@ export class Protein {
     this.host.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
     if (this.focus >= 0 && !this.shown(this.focus)) this.select(-1);
     if (wasLine || mode === 'primary') this.retarget();
+    // The camera flies to each level's distance; a small turn makes the move read as a fly-through.
+    if (!reduced() && this.focus < 0) this.vy += mode === 'primary' ? 0 : 0.035;
+    this.caption(MODE_CAP[mode]);
+  }
+
+  /** A one-line caption over the stage for a moment: what this level shows. */
+  private caption(text: string) {
+    const cap = this.host.querySelector<HTMLElement>('.pr-cap')!;
+    cap.textContent = text;
+    cap.classList.remove('on');
+    void cap.offsetWidth;
+    cap.classList.add('on');
+    clearTimeout(this.capTimer);
+    this.capTimer = window.setTimeout(() => cap.classList.remove('on'), 3200);
+  }
+
+  /** From elsewhere on the page: turn to a node by its key and open its profile. */
+  show(key: string) {
+    const i = this.keys.indexOf(key);
+    if (i < 0) return;
+    if (!this.shown(i)) this.setMode('quaternary');
+    this.wrap.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'center' });
+    setTimeout(() => {
+      this.select(i);
+      this.flare[i] = 1;
+    }, reduced() ? 0 : 420);
   }
 
   /** Starts a smooth move from wherever the shape is now to where it should be. */
@@ -640,11 +692,11 @@ export class Protein {
         <span><i>1d</i><b class="${dir(a.d1)}">${signed(a.d1)}</b></span>
         <span><i>1w</i><b class="${dir(a.d5)}">${signed(a.d5)}</b></span>
         <span><i>1m</i><b class="${dir(a.d20)}">${signed(a.d20)}</b></span>
-        <span><i>vol</i><b>${a.vol == null ? '–' : `${a.vol.toFixed(0)}%`}</b></span>
+        <span title="Yearly volatility: how much it usually swings. It sets how fast the shape spins."><i>vol ↻</i><b>${a.vol == null ? '–' : `${a.vol.toFixed(0)}%`}</b></span>
       </div>
       ${this.surprise(i) >= 1.5 ? `<p class="pr-p-note">Today’s move was about ${this.surprise(i).toFixed(1)}× its usual daily swing.</p>` : ''}
 
-      <section><h5><span>1°</span> Primary · its place</h5><p>${pos}</p></section>
+      <section><h5><span>1°</span> Primary · its place</h5><p>${pos}</p>${isSector && !beg ? `<button class="pr-p-link" data-scroll="cr-sector-${esc(this.keys[i])}">Its row in Sectors today ↓</button>` : ''}</section>
 
       ${
         isSector && s
@@ -1018,8 +1070,9 @@ export class Protein {
       this.nodeMats[i].forEach(({ mat, base }) => (mat.opacity = base * this.vis[i]));
       o.position.copy(P[i]);
       if (!still) {
-        o.rotation.y = this.time * (0.25 + (i % 3) * 0.12);
-        o.rotation.x = this.time * 0.18;
+        this.turn[i] += dt * this.spin[i];
+        o.rotation.y = this.turn[i];
+        o.rotation.x = this.turn[i] * 0.55;
       }
       o.scale.setScalar(1 + this.flare[i] * 0.8 + (i === this.hover || i === this.focus ? 0.4 : 0));
     });
@@ -1138,7 +1191,7 @@ export class Protein {
     // The camera leans in toward a focused node, and the view shifts clear of the profile panel.
     const look = new THREE.Vector3();
     // The unfolded chain is wide, so a narrow screen steps back to fit all of it.
-    const want = new THREE.Vector3(0, 0, this.zBase * (this.mode === 'primary' && w < 560 ? 1.3 : 1));
+    const want = new THREE.Vector3(0, 0, this.zBase * ZOOM[this.mode] * (this.mode === 'primary' && w < 560 ? 1.3 : 1));
     if (this.focus >= 0) {
       this.nodes[this.focus].getWorldPosition(look);
       want.set(look.x * 0.8, look.y * 0.8, look.z + this.zBase * 0.75);
@@ -1156,19 +1209,7 @@ export class Protein {
     else this.camera.clearViewOffset();
     this.renderer.render(this.scene, this.camera);
 
-    // A label fades when its node sits on the far side of the fold from the camera.
-    const centre = this.camera.position.distanceTo(this.camLook);
-    for (let i = 0; i < this.n; i++) {
-      const s = this.screen(i);
-      const back = this.camera.position.distanceTo(this.nodes[i].getWorldPosition(wp)) > centre + 2.5;
-      const l = this.labels[i];
-      // On the unfolded chain, every other label sits below so neighbours don't collide.
-      const below = this.mode === 'primary' && i < this.ns && i % 2 === 1;
-      l.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, ${below ? '110%' : '-190%'})`;
-      const lit = i === this.hover || i === this.focus || (this.spot?.nodes.includes(i) ?? false) || (this.hover < 0 && !this.spot && this.focus < 0 && this.flare[i] > 0.4);
-      l.classList.toggle('lit', lit);
-      l.style.opacity = String(this.vis[i] < 0.05 ? 0 : back ? Math.min(0.4, this.vis[i]) : Math.max(0.3, this.vis[i]));
-    }
+    this.placeLabels(wp, dt);
     if (this.hover >= 0 && !this.tip.hidden) {
       const s = this.screen(this.hover);
       this.tip.style.transform = `translate(${Math.min(w - 250, Math.max(8, s.x + 16)).toFixed(0)}px, ${(s.y + 14).toFixed(0)}px)`;
@@ -1176,9 +1217,65 @@ export class Protein {
     this.raf = requestAnimationFrame(this.frame);
   };
 
+  /**
+   * Labels sit just above their shape; when two would overlap, the less important one steps
+   * up or down to the nearest free spot, and a thin leader line runs back to its shape.
+   * Lit and front-facing labels claim their spot first.
+   */
+  private placeLabels(wp: THREE.Vector3, dt: number) {
+    const centre = this.camera.position.distanceTo(this.camLook);
+    const items: { i: number; x: number; y: number; w: number; h: number; pri: number; ly: number; op: number; below: boolean }[] = [];
+    for (let i = 0; i < this.n; i++) {
+      const l = this.labels[i];
+      if (!this.lsize[i]?.w) this.lsize[i] = { w: l.offsetWidth, h: l.offsetHeight };
+      const s = this.screen(i);
+      const back = this.camera.position.distanceTo(this.nodes[i].getWorldPosition(wp)) > centre + 2.5;
+      const lit = i === this.hover || i === this.focus || (this.spot?.nodes.includes(i) ?? false) || (this.hover < 0 && !this.spot && this.focus < 0 && this.flare[i] > 0.4);
+      l.classList.toggle('lit', lit);
+      const op = this.vis[i] < 0.05 ? 0 : back ? Math.min(0.4, this.vis[i]) : Math.max(0.3, this.vis[i]);
+      // On the unfolded chain, every other label sits below so neighbours don't collide.
+      const below = this.mode === 'primary' && i < this.ns && i % 2 === 1;
+      const { w, h } = this.lsize[i];
+      // Flares pulse the shape, but its label stays put; only hover and focus (which grow it for good) move it.
+      const gap = 15 * (i === this.hover || i === this.focus ? 1.4 : 1);
+      items.push({ i, x: s.x, y: s.y, w, h, pri: (lit ? 4 : 0) + (back ? 0 : 2) + (i < this.ns ? 1 : 0) + op, ly: below ? s.y + gap : s.y - gap - h, op, below });
+    }
+    // The shapes themselves are obstacles too, so a label never sits on another shape.
+    const placed: { x: number; y: number; w: number; h: number }[] = items.filter((x) => x.op > 0.2).map((x) => ({ x: x.x, y: x.y, w: 20, h: 20 }));
+    const hits = (x: number, y: number, w: number, h: number, give = 0) => placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 4 - give && Math.abs(p.y - y) < (p.h + h) / 2 + 1 - give);
+    let svg = '';
+    for (const it of items.filter((x) => x.op > 0).sort((a, b) => b.pri - a.pri)) {
+      const nat = it.ly;
+      // Keep last frame's spot while it's still free, so labels don't hop as the shape turns.
+      const keep = this.lpick[it.i] ?? 0;
+      let y = nat + keep;
+      if (hits(it.x, y + it.h / 2, it.w, it.h, 4)) {
+        y = nat;
+        // Try the natural spot, then alternate steps away from the shape, then toward it.
+        for (let k = 1; k <= 8 && hits(it.x, y + it.h / 2, it.w, it.h); k++) y = nat + (it.below ? 1 : -1) * Math.ceil(k / 2) * (it.h + 2) * (k % 2 ? 1 : -1);
+      }
+      this.lpick[it.i] = y - nat;
+      // Draw it easing toward its spot rather than snapping there.
+      const d = (this.ldraw[it.i] ??= y - nat);
+      this.ldraw[it.i] = d + (y - nat - d) * (1 - 0.82 ** (dt * 60));
+      y = nat + this.ldraw[it.i];
+      placed.push({ x: it.x, y: y + it.h / 2, w: it.w, h: it.h });
+      it.ly = y;
+      const moved = Math.abs(y - nat) > it.h * 0.6;
+      if (moved) svg += `<line x1="${it.x.toFixed(1)}" y1="${it.y.toFixed(1)}" x2="${it.x.toFixed(1)}" y2="${(y + (y > it.y ? 0 : it.h)).toFixed(1)}" style="opacity:${(it.op * 0.6).toFixed(2)}"/>`;
+    }
+    for (const it of items) {
+      const l = this.labels[it.i];
+      l.style.transform = `translate(${(it.x - it.w / 2).toFixed(1)}px, ${it.ly.toFixed(1)}px)`;
+      l.style.opacity = String(it.op);
+    }
+    this.leaders.innerHTML = svg;
+  }
+
   // ---------- Lifecycle ----------
 
   private resize() {
+    this.lsize = [];
     const w = this.wrap.clientWidth || this.host.clientWidth;
     const h = w < 560 ? H_PHONE : H_DESK;
     this.wrap.style.height = `${h}px`;
